@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="LangFill fills in missing Japanese translations for Minecraft mods. In development.">
+<title>LangFill</title>
+<style>
+:root {
+	color-scheme: light dark;
+	--bg: light-dark(#fbfaf7, #16181b);
+	--text: light-dark(#1f2328, #e4e6e9);
+	--muted: light-dark(#5a626b, #a3abb5);
+	--line: light-dark(#dcd9d2, #33383e);
+	--card: light-dark(#ffffff, #1e2125);
+	--accent: light-dark(#1d6b4f, #6fd3a8);
+	--badge-bg: light-dark(#fff1cc, #4a3b10);
+	--badge-text: light-dark(#6b4e00, #ffd97a);
+}
+* { box-sizing: border-box; }
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
+	line-height: 1.7;
+}
+main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+header { margin-bottom: 2.5rem; }
+h1 { font-size: 2.6rem; line-height: 1.1; margin: 0 0 0.75rem; letter-spacing: -0.02em; }
+h1 span { color: var(--accent); }
+.lead { font-size: 1.2rem; margin: 0 0 1rem; }
+.badge {
+	display: inline-block;
+	padding: 0.15rem 0.7rem;
+	border-radius: 999px;
+	background: var(--badge-bg);
+	color: var(--badge-text);
+	font-size: 0.85rem;
+	font-weight: 600;
+}
+nav { margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+a { color: var(--accent); text-underline-offset: 0.15em; }
+section { border-top: 1px solid var(--line); padding-top: 2rem; margin-top: 2.5rem; }
+h2 { font-size: 1.35rem; margin: 0 0 0.75rem; }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 0.5rem; }
+p { margin: 0 0 1rem; }
+ul { margin: 0 0 1rem; padding-left: 1.25rem; }
+li { margin-bottom: 0.5rem; }
+code {
+	font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+	font-size: 0.9em;
+	background: var(--card);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 0.05em 0.35em;
+}
+.note {
+	background: var(--card);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 1rem 1.25rem;
+}
+.note p:last-child { margin-bottom: 0; }
+footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+<header>
+	<h1>Lang<span>Fill</span></h1>
+	<p class="lead">Fills in missing Japanese translations for Minecraft mods.</p>
+	<span class="badge">In development — not released yet</span>
+	<nav>
+		<a href="https://github.com/midorimochi/langfill">Source on GitHub</a>
+		<a href="#ja" lang="ja" hreflang="ja">日本語</a>
+	</nav>
+</header>
+
+<section>
+	<h2>What it is</h2>
+	<p>Many mods ship without a Japanese language file (<code>ja_jp</code>), or with one that is missing keys. LangFill is a client-side mod that asks a shared translation server for those missing strings and shows them in game.</p>
+	<p>Translations written by the mod authors always take priority. LangFill only fills the gaps.</p>
+	<h3>Status</h3>
+	<p>The translation server exists and is being tested locally. The client mod (NeoForge, Minecraft 1.21.1) has not been written yet. There is no public server.</p>
+</section>
+
+<section>
+	<h2>How mod files are handled</h2>
+	<ul>
+		<li>LangFill does <strong>not</strong> redistribute mods. The server only serves translated text. Players still download every mod from the original platform.</li>
+		<li>To read the English text, the server fetches each unique mod file at most once, checks it against the expected size and SHA-1, reads only the language files and the mod metadata, and deletes the file right away. The file is never executed.</li>
+		<li>Files whose authors have disabled third-party distribution are not fetched.</li>
+		<li>Translation is done by an LLM. Every result goes through automatic checks (format specifiers, colour codes, line breaks, English left untranslated), and only results that pass are served.</li>
+	</ul>
+	<div class="note">
+		<h3 style="margin-top: 0">For mod authors</h3>
+		<p>If you do not want your mod to be translated by LangFill, please <a href="https://github.com/midorimochi/langfill/issues">open an issue</a> and it will be excluded.</p>
+	</div>
+</section>
+
+<section id="ja" lang="ja">
+	<h2>LangFill とは</h2>
+	<p>LangFill は、Minecraft の MOD で日本語訳が足りない部分を補う MOD です。日本語ファイル（<code>ja_jp</code>）がない MOD や、一部だけ訳がない MOD が対象です。</p>
+	<p>足りない文章だけを共有の翻訳サーバーから取得し、ゲーム内に表示します。MOD の作者が用意した日本語は上書きせず、そのまま使います。</p>
+	<h3>現在の状況</h3>
+	<p>現在は開発中のため、まだ公開していません。今あるのは翻訳サーバーだけです。クライアント側の MOD（NeoForge、Minecraft 1.21.1）は、これから作ります。</p>
+	<h3>MOD ファイルの扱い</h3>
+	<ul>
+		<li>MOD ファイルは配布しません。配布するのは翻訳した文章だけです。MOD 本体はこれまで通り、元の配布サイトから入れてください。</li>
+		<li>サーバーが MOD ファイルを取得するのは 1 回だけです。言語ファイルと MOD の情報だけを読み取り、ファイルはすぐに削除します。</li>
+		<li>作者が外部への配布を許可していない MOD ファイルは、取得しません。</li>
+		<li>翻訳には機械翻訳（LLM）を使います。書式の記号や改行が壊れていないかを自動で検査し、通ったものだけを配布します。</li>
+	</ul>
+	<div class="note">
+		<h3 style="margin-top: 0">MOD の作者の方へ</h3>
+		<p>ご自身の MOD を LangFill の対象から外したいときは、GitHub のリポジトリで <a href="https://github.com/midorimochi/langfill/issues">Issue を作成</a>してください。対象から外します。</p>
+	</div>
+</section>
+
+<footer>
+	<p>LangFill is free and open source (<a href="https://github.com/midorimochi/langfill/blob/main/LICENSE">0BSD</a>). Not an official Minecraft product. Not affiliated with Mojang, Microsoft, Modrinth or CurseForge.</p>
+</footer>
+</main>
+</body>
+</html>
