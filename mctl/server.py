@@ -8,6 +8,7 @@
 サーバーは訳さない。DB を読んで配り、依頼を列（`requests` 表）に入れるだけ。
 受け取る値は、形を確かめてから使う。SQL には値を埋め込まず、必ず引数で渡す。
 """
+import hashlib
 import json
 import re
 import threading
@@ -117,7 +118,9 @@ def handle_bundle(cfg, db, locale, sha1, etag):
     return 200, data, headers
 
 
-def handle_lookup(cfg, db, body):
+def handle_lookup(cfg, db, body, etag=None):
+    """訳を引く。答えには ETag を付ける。同じ中身の要求に、前と同じ答えを返す時は、本文なしの 304 にする
+    （クライアントが、手元に保存した訳が変わっていないかを確かめ直すのに使う）。"""
     locale = check_locale(cfg, body.get("locale"))
     items = body.get("items")
     if not isinstance(items, list) or len(items) > cfg.max_lookup_items:
@@ -129,8 +132,13 @@ def handle_lookup(cfg, db, body):
                 and 0 < len(it["ns"]) <= 64 and 0 < len(it["key"]) <= 400):
             raise Refuse(400, "bad_items")
         clean.append({"ns": it["ns"], "key": it["key"], "h": it["h"]})
-    found = bundle.lookup(db, clean, cfg.labels, locale, cfg.whole)
-    return 200, {"found": found, "asked": len(clean)}, {"Cache-Control": "no-store"}
+    found = sorted(bundle.lookup(db, clean, cfg.labels, locale, cfg.whole), key=lambda f: (f["ns"], f["key"]))
+    # 聞かれた中身も混ぜる（別のことを聞いて、たまたま同じ訳が返る時に 304 にしない）
+    digest = hashlib.sha1(json.dumps([clean, found], ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+    headers = {"ETag": f'"{digest[:16]}"', "Cache-Control": "no-store"}
+    if etag == headers["ETag"]:
+        return 304, None, headers
+    return 200, {"found": found, "asked": len(clean)}, headers
 
 
 def handle_request(cfg, db, limiter, ip, body):
@@ -260,7 +268,7 @@ def make_handler(cfg, limiter):
                 if path == "/v1/lookup":
                     if not limiter.allow("lookup", self._ip(), cfg.lookup_per_min):
                         raise Refuse(429, "rate_limited")
-                    return handle_lookup(cfg, db(), read_json(self, cfg.max_body))
+                    return handle_lookup(cfg, db(), read_json(self, cfg.max_body), self.headers.get("If-None-Match"))
                 if path == "/v1/request":
                     if not limiter.allow("request", self._ip(), cfg.request_per_min):
                         raise Refuse(429, "rate_limited")

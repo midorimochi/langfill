@@ -36,7 +36,9 @@ public final class QuestFiller {
 	public static final class Plan {
 		/** 今の言語の表に入れるもの（キー → String か List&lt;String&gt;） */
 		public final Map<String, Object> additions = new LinkedHashMap<>();
-		/** 訳を持っていないので、サーバーに聞くもの */
+		/** サーバーに聞ける全部（訳を持っているものも入る。確かめ直す時に聞く） */
+		public final List<Ask> all = new ArrayList<>();
+		/** まだ一度も聞いていないもの（訳を持っておらず、「無かった」の記録も無い） */
 		public final List<Ask> unknown = new ArrayList<>();
 		/** 訳を当てた文の数（リストは要素ごとに数える） */
 		public int applied;
@@ -48,7 +50,7 @@ public final class QuestFiller {
 	 * @param english en_us の表（キー → String か List&lt;String&gt;）
 	 * @param target 今の言語の表（無ければ空の表）
 	 */
-	public static Plan plan(Map<String, Object> english, Map<String, Object> target, QuestCache cache, long now) {
+	public static Plan plan(Map<String, Object> english, Map<String, Object> target, QuestCache cache) {
 		Plan plan = new Plan();
 		for (Map.Entry<String, Object> e : english.entrySet()) {
 			String key = e.getKey();
@@ -59,7 +61,7 @@ public final class QuestFiller {
 				continue;
 			}
 			if (source instanceof String text) {
-				String translated = find(plan, cache, key, text, now);
+				String translated = find(plan, cache, key, text);
 				if (translated != null) {
 					plan.additions.put(key, translated);
 					plan.applied++;
@@ -69,7 +71,7 @@ public final class QuestFiller {
 				boolean any = false;
 				for (int i = 0; i < list.size(); i++) {
 					String text = String.valueOf(list.get(i));
-					String translated = find(plan, cache, key + "#" + i, text, now);
+					String translated = find(plan, cache, key + "#" + i, text);
 					if (translated != null) {
 						any = true;
 						plan.applied++;
@@ -84,14 +86,15 @@ public final class QuestFiller {
 		return plan;
 	}
 
-	private static String find(Plan plan, QuestCache cache, String key, String text, long now) {
+	private static String find(Plan plan, QuestCache cache, String key, String text) {
 		if (!HAS_LETTERS.matcher(text).find()) {
 			return null;
 		}
-		String hash = Hashing.sourceHash(text);
-		String translated = cache.get(key, hash);
-		if (translated == null && !cache.missedRecently(key, hash, now)) {
-			plan.unknown.add(new Ask(key, hash));
+		Ask ask = new Ask(key, Hashing.sourceHash(text));
+		plan.all.add(ask);
+		String translated = cache.get(key, ask.hash());
+		if (translated == null && !cache.missed(key, ask.hash())) {
+			plan.unknown.add(ask);
 		}
 		return translated;
 	}

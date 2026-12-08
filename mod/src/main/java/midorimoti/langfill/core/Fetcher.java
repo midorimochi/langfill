@@ -196,17 +196,37 @@ public final class Fetcher {
 		}
 	}
 
+	/** {@link #lookup} の結果。 */
+	public static final class Lookup {
+		/** サーバーが答えを返した分の、聞いたもの（答えが前と同じだった分は入らない） */
+		public final List<QuestFiller.Ask> answered = new ArrayList<>();
+		/** 返ってきた訳（キー → 原文のハッシュと訳。訳があったものだけ） */
+		public final Map<String, Bundle.Entry> found = new java.util.HashMap<>();
+		/** 次に同じものを聞く時に返す ETag（聞いた中身の印 → ETag） */
+		public final Map<String, String> etags = new java.util.HashMap<>();
+		/** 答えが前と同じだったものの数 */
+		public int unchanged;
+	}
+
 	/**
 	 * 訳を (キー, 原文のハッシュ) で引く（クエスト用）。送るのは名前空間・キー・ハッシュと言語だけで、文章は送らない。
 	 *
-	 * @return キー → 原文のハッシュと訳（訳があったものだけ）
+	 * 前に同じものを聞いた時の ETag を渡すと、サーバーは答えが変わっていない分の本文を返さない（304）。
+	 * その分は {@link Lookup#answered} に入らないので、手元の保存をそのまま使う。
+	 *
+	 * @param etags 前の {@link Lookup#etags}（無ければ空の表）
 	 * @throws IOException サーバーにつながらない・断られた時（この時は「訳が無かった」とは扱わない）
 	 */
-	public Map<String, Bundle.Entry> lookup(String namespace, List<QuestFiller.Ask> asks) throws IOException, InterruptedException {
-		Map<String, Bundle.Entry> out = new java.util.HashMap<>();
-		for (int from = 0; from < asks.size(); from += MAX_LOOKUP_ITEMS) {
+	public Lookup lookup(String namespace, List<QuestFiller.Ask> asks, Map<String, String> etags)
+			throws IOException, InterruptedException {
+		// 同じものを聞く時は、いつも同じ順番・同じ分け方にする（聞いた中身の印が前と合うように）
+		List<QuestFiller.Ask> sorted = new ArrayList<>(asks);
+		sorted.sort(java.util.Comparator.comparing(QuestFiller.Ask::key));
+		Lookup out = new Lookup();
+		for (int from = 0; from < sorted.size(); from += MAX_LOOKUP_ITEMS) {
+			List<QuestFiller.Ask> part = sorted.subList(from, Math.min(from + MAX_LOOKUP_ITEMS, sorted.size()));
 			JsonArray items = new JsonArray();
-			for (QuestFiller.Ask ask : asks.subList(from, Math.min(from + MAX_LOOKUP_ITEMS, asks.size()))) {
+			for (QuestFiller.Ask ask : part) {
 				JsonObject item = new JsonObject();
 				item.addProperty("ns", namespace);
 				item.addProperty("key", ask.key());
@@ -216,12 +236,23 @@ public final class Fetcher {
 			JsonObject body = new JsonObject();
 			body.addProperty("locale", locale);
 			body.add("items", items);
-			HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/v1/lookup"))
+			String text = body.toString();
+			String mark = Hashing.sourceHash(text);
+			String known = etags.get(mark);
+			HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + "/v1/lookup"))
 					.timeout(Duration.ofSeconds(30)).header("User-Agent", userAgent)
-					.header("Content-Type", "application/json")
-					.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
+					.header("Content-Type", "application/json");
+			if (known != null) {
+				builder.header("If-None-Match", known);
+			}
+			HttpRequest request = builder.POST(HttpRequest.BodyPublishers.ofString(text, StandardCharsets.UTF_8)).build();
 			HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
 			byte[] bytes = readLimited(response.body(), MAX_BUNDLE_BYTES);
+			if (response.statusCode() == 304 && known != null) {  // 前と同じ答え
+				out.unchanged += part.size();
+				out.etags.put(mark, known);
+				continue;
+			}
 			if (response.statusCode() != 200 || bytes == null) {
 				throw new IOException("サーバーの答えが " + response.statusCode());
 			}
@@ -231,13 +262,16 @@ public final class Fetcher {
 					for (JsonElement e : found) {
 						if (e instanceof JsonObject o && namespace.equals(text(o, "ns")) && text(o, "key") != null
 								&& text(o, "h") != null && text(o, "t") != null) {
-							out.put(text(o, "key"), new Bundle.Entry(text(o, "h"), text(o, "t")));
+							out.found.put(text(o, "key"), new Bundle.Entry(text(o, "h"), text(o, "t")));
 						}
 					}
 				}
 			} catch (RuntimeException e) {
 				throw new IOException("サーバーの答えが読めない", e);
 			}
+			out.answered.addAll(part);
+			response.headers().firstValue("ETag").filter(tag -> !tag.isEmpty() && tag.length() <= 200)
+					.ifPresent(tag -> out.etags.put(mark, tag));
 		}
 		return out;
 	}

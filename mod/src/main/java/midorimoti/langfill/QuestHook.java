@@ -36,6 +36,9 @@ public final class QuestHook {
 	private static boolean broken;
 	private static WeakReference<Object> lastManager = new WeakReference<>(null);
 	private static WeakReference<Map<String, Object>> lastTables = new WeakReference<>(null);
+	/** 最後に差し替えた表と、その時に遊ぶ先のサーバーから届いていた表（無ければ null）。当て直す時は、届いていた表から作り直す */
+	private static WeakReference<Object> ourTable = new WeakReference<>(null);
+	private static Object serverTable;
 
 	private QuestHook() {
 	}
@@ -78,9 +81,16 @@ public final class QuestHook {
 		}
 		long t0 = System.nanoTime();
 		Object current = tables.get(locale);
+		if (current != null && current == ourTable.get()) {
+			// 前に差し替えた表がそのまま残っている。足した訳を「遊ぶ先のサーバーの訳」と見ないように、届いていた表から作り直す
+			// （こうしないと、サーバーの訳が直された時に、前の訳が残る）
+			current = serverTable;
+		} else {
+			serverTable = current;
+		}
 		Map<String, Object> target = current == null ? Map.of() : entries(current);
-		QuestFiller.Plan plan = QuestFiller.plan(entries(english), target, cache, System.currentTimeMillis() / 1000);
-		if (!plan.additions.isEmpty()) {
+		QuestFiller.Plan plan = QuestFiller.plan(entries(english), target, cache);
+		if (!plan.additions.isEmpty() || current != tables.get(locale)) {
 			// 受け取った表は書き換えず、新しい表に写してから足す
 			Object fresh = Ftb.NEW_TABLE.newInstance();
 			Map<String, Object> all = new HashMap<>(target);
@@ -93,14 +103,17 @@ public final class QuestHook {
 				}
 			}
 			tables.put(locale, fresh);
+			ourTable = new WeakReference<>(fresh);
 		}
-		LangFill.LOGGER.info("LangFill: クエスト: 当てた {}、訳がもうある {}、サーバーに聞く {}（{}、{} ms）", plan.applied, plan.kept,
-				plan.unknown.size(), locale, (System.nanoTime() - t0) / 1_000_000);
-		if (mayAsk && !plan.unknown.isEmpty() && ASKING.compareAndSet(false, true)) {
-			List<QuestFiller.Ask> asks = new ArrayList<>(plan.unknown);
-			session.askQuests(asks, added -> {
+		// 全部を確かめ直してから時間がたっていたら、訳を持っているものも聞き直す（サーバーの訳が増えた・直された分を取る）
+		boolean recheck = !cache.fresh(System.currentTimeMillis() / 1000);
+		List<QuestFiller.Ask> asks = new ArrayList<>(recheck ? plan.all : plan.unknown);
+		LangFill.LOGGER.info("LangFill: クエスト: 当てた {}、訳がもうある {}、サーバーに聞く {}{}（{}、{} ms）", plan.applied, plan.kept,
+				asks.size(), recheck ? "（全部を確かめ直す）" : "", locale, (System.nanoTime() - t0) / 1_000_000);
+		if (mayAsk && !asks.isEmpty() && ASKING.compareAndSet(false, true)) {
+			session.askQuests(asks, recheck, changed -> {
 				ASKING.set(false);
-				if (added > 0) {
+				if (changed > 0) {
 					Minecraft.getInstance().execute(() -> reapply(manager));
 				}
 			});

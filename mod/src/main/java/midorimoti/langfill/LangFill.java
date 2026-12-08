@@ -165,27 +165,34 @@ public final class LangFill {
 			then.run();
 		}
 
-		/** 裏のスレッドで、クエストの訳をサーバーに聞く。終わったら done に、新しく入った訳の数を渡す。 */
-		void askQuests(List<QuestFiller.Ask> asks, IntConsumer done) {
+		/**
+		 * 裏のスレッドで、クエストの訳をサーバーに聞く。終わったら done に、訳が変わった数（増えた・直された・無くなった）を渡す。
+		 *
+		 * @param everything asks が、聞ける全部（確かめ直し）か。この時だけ、前の ETag を使い、確かめ直した時刻を記録する
+		 */
+		void askQuests(List<QuestFiller.Ask> asks, boolean everything, IntConsumer done) {
 			WORKER.execute(() -> {
-				int added = 0;
+				int changed = 0;
 				try {
 					Fetcher f = fetcher;
 					QuestCache cache = quests;
 					if (f != null && cache != null) {
 						long t0 = System.nanoTime();
-						long now = System.currentTimeMillis() / 1000;
-						added = cache.record(asks, f.lookup(QuestFiller.NAMESPACE, asks), now);
+						Fetcher.Lookup result = f.lookup(QuestFiller.NAMESPACE, asks, everything ? cache.etags() : Map.of());
+						changed = cache.record(result.answered, result.found);
+						if (everything) {
+							cache.checked(System.currentTimeMillis() / 1000, result.etags);
+						}
 						cache.save(store.questCacheFile(locale));
-						LOGGER.info("LangFill: クエスト: サーバーに {} 個聞いて、訳が {} 個あった（{} ms）", asks.size(), added,
-								(System.nanoTime() - t0) / 1_000_000);
+						LOGGER.info("LangFill: クエスト: サーバーに {} 個聞いて、前と同じ答え {} 個、訳が変わった {} 個（手元の訳 {} 個、{} ms）",
+								asks.size(), result.unchanged, changed, cache.size(), (System.nanoTime() - t0) / 1_000_000);
 					}
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				} catch (Throwable t) {
 					LOGGER.warn("LangFill: クエストの訳を聞けなかった（{}）", t.toString());
 				} finally {
-					done.accept(added);
+					done.accept(changed);
 				}
 			});
 		}

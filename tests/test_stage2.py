@@ -157,9 +157,24 @@ class ServerTest(Stage2Case):
         self.assertEqual(call(f"/v1/bundle/ja_jp/{self.sha1}.json", headers={"If-None-Match": headers["ETag"]})[0], 304)
         self.assertEqual(call("/v1/bundle/ja_jp/" + "0" * 40 + ".json")[0], 404)
         self.assertEqual(call("/v1/nothing")[0], 404)
-        status, body, _ = call("/v1/lookup", {"locale": "ja_jp", "items": [
-            {"ns": "demo", "key": "item.demo.gear", "h": source_hash("Iron Gear")}]})
-        self.assertEqual((status, body["found"][0]["t"]), (200, "鉄の歯車"))
+        lookup = {"locale": "ja_jp", "items": [
+            {"ns": "demo", "key": "item.demo.gear", "h": source_hash("Iron Gear")},
+            {"ns": "demo", "key": "tooltip.demo.gear", "h": source_hash("Turns %s times.")}]}
+        status, body, headers = call("/v1/lookup", lookup)
+        self.assertEqual((status, body["found"][0]["t"], len(body["found"])), (200, "鉄の歯車", 1))
+        # 確かめ直し: 前の答えの ETag を添えて同じことを聞くと、答えが変わっていなければ本文なしの 304
+        status, body, again = call("/v1/lookup", lookup, {"If-None-Match": headers["ETag"]})
+        self.assertEqual((status, body, again["ETag"]), (304, None, headers["ETag"]))
+        add_translation(self.db, "item.demo.gear", "鉄のギア", "sara")           # 訳が直された
+        status, body, changed = call("/v1/lookup", lookup, {"If-None-Match": headers["ETag"]})
+        self.assertEqual((status, body["found"][0]["t"]), (200, "鉄のギア"))
+        self.assertNotEqual(changed["ETag"], headers["ETag"])
+        add_translation(self.db, "tooltip.demo.gear", "%s 回まわります。", "sara")  # 訳が増えた
+        status, body, _ = call("/v1/lookup", lookup, {"If-None-Match": changed["ETag"]})
+        self.assertEqual((status, len(body["found"])), (200, 2))
+        # 聞く中身が違えば、同じ ETag でも 304 にしない
+        self.assertEqual(call("/v1/lookup", {"locale": "ja_jp", "items": lookup["items"][:1]},
+                              {"If-None-Match": changed["ETag"]})[0], 200)
         ask = {"locale": "ja_jp", "jars": ["b" * 40]}
         self.assertEqual(call("/v1/request", ask)[1], {"jars": {"b" * 40: "queued"}})
         self.assertEqual(call("/v1/request", ask)[0], 200)
