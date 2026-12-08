@@ -4,8 +4,6 @@ LangFill fills in missing Japanese translations for Minecraft mods.
 
 Many mods ship without a `ja_jp` language file, or with one that is missing keys. LangFill is a client-side mod that asks a shared translation server for those missing strings and shows them in game. Translations written by the mod authors always take priority; LangFill only fills the gaps.
 
-日本語の説明は [README.ja.md](README.ja.md) にあります。
-
 ## Status
 
 In development. Nothing has been released yet.
@@ -47,7 +45,7 @@ python -m venv .venv
 ```
 
 - `mctl serve` runs the API on `127.0.0.1:8787`.
-- `mctl work` processes the request queue. It needs API keys for the LLMs (Claude: see `.env.example`; Sarashina: the `SARASHINA_API_KEY` environment variable).
+- `mctl work` processes the request queue. It needs API keys for the LLMs (Claude: `ANTHROPIC_API_KEY`, as an environment variable or in a `.env` file in this folder; Sarashina: the `SARASHINA_API_KEY` environment variable).
 - Tests: `.venv\Scripts\python -m unittest discover tests`
 
 The sample data used during development (mod jars, the vanilla language files and modpack quest files) belongs to other people and is not included in this repository. Commands and tests that read from `samples/` will not work without it.

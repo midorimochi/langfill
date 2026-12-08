@@ -12,6 +12,8 @@ samples/
 mc2-*.json
 
 # 公開しない文書（手元だけ）
+.env.example
+README.ja.md
 CLAUDE.md
 DESIGN.md
 RETRANSLATE.md
