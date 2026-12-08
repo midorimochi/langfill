@@ -151,7 +151,7 @@ def export_stage(db, glossary, folder, label=DEFAULT_LABEL, set_name=None, ns=No
         per_job = max(max_entries, NAME_JOB_ENTRIES) if stage == "names" else max_entries
         for batch in llm.make_batches(targets, per_job, max_chars):
             b_ns = batch[0]["ns"]
-            items = llm.prepare(batch, glossary.term_dict(db, b_ns, models_for(b_ns), skip=skip), held,
+            items = llm.prepare(batch, glossary.term_lookup(db, b_ns, models_for(b_ns), skip=skip), held,
                                 glossary.wrapped_lookup(db, b_ns, models_for(b_ns)), label)
             direct = [it for it in items if it.direct is not None]
             if direct:

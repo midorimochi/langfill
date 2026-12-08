@@ -121,7 +121,7 @@ def cmd_translate(db, args):
         if plain:
             return llm.prepare_plain(batch)
         ns = batch[0]["ns"]
-        items = llm.prepare(batch, glossary.term_dict(db, ns, term_models), held,
+        items = llm.prepare(batch, glossary.term_lookup(db, ns, term_models), held,
                             glossary.wrapped_lookup(db, ns, term_models), label)
         return [it for it in items if only(it)] if only else items
 
@@ -187,7 +187,7 @@ def run_batches(db, args, model, label, batches, glossary, note, held, term_mode
         if getattr(args, "plain", False):
             items = llm.prepare_plain(batch)
         else:
-            items = llm.prepare(batch, glossary.term_dict(db, batch[0]["ns"], term_models), held,
+            items = llm.prepare(batch, glossary.term_lookup(db, batch[0]["ns"], term_models), held,
                                 glossary.wrapped_lookup(db, batch[0]["ns"], term_models), label)
         if only:
             items = [it for it in items if only(it)]

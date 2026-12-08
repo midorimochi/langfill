@@ -536,6 +536,56 @@ class GlossaryTest(unittest.TestCase):
         self.assertIsNone(llm.prepare(rows, lookup, label="mini")[0].direct)   # 同じラベルなら訳し直す
         self.assertEqual(llm.prepare(rows, lookup, label="two-step")[0].direct, "エナベーター")
 
+    @unittest.skipUnless(os.path.isdir(VANILLA), "バニラの lang が無い")
+    def test_quest_text_uses_the_names_of_the_mods_the_quest_is_about(self):
+        from mctl import plan
+        from mctl.glossary import Glossary
+        from mctl.store import connect
+        db = connect(":memory:")
+        lang = [("cr", "block.cr.belt", "Belt", "メカニカルベルト"), ("cr", "block.cr.press", "Mechanical Press", "メカニカルプレス"),
+                ("cr", "cr.tooltip.when_used", "When Used", "ブレイズバーナーに使ったとき"),
+                ("boom", "item.boom.mine", "Mine", "地雷"), ("boom", "item.boom.launcher", "Rocket Launcher", "ロケットランチャー"),
+                ("a", "block.a.tank", "Steel Tank", "鋼鉄タンク"), ("b", "block.b.tank", "Steel Tank", "スチールタンク"),
+                ("lib", "item.lib.wrench", "Wrench", "レンチ"), ("addon", "item.addon.core", "Core", None)]
+        ids = {}
+        for ns, key, en, ja in lang:
+            ids[key] = db.execute("INSERT INTO strings(ns, key, src_hash, src_text, kind) VALUES (?,?,?,?,'lang')",
+                                  (ns, key, source_hash(en), en)).lastrowid
+            if ja:
+                db.execute("INSERT INTO existing(key, locale, text, source_id) VALUES (?,'ja_jp',?,1)", (key, ja))
+        db.execute("""INSERT INTO translations(string_id, locale, text, origin, model, status)
+                      VALUES (?, 'ja_jp', 'コア', 'model', 'm', 'ok')""", (ids["item.addon.core"],))
+        db.execute("INSERT INTO mod_parents(ns, parent) VALUES ('cr', 'lib')")
+        db.executemany("INSERT INTO quest_mods(obj_id, ns) VALUES (?,?)", [("0A1B", "cr"), ("0C2D", "addon")])
+        g = Glossary(VANILLA)
+        lookup = g.term_lookup(db, "ftbquests", ["m"])
+        about_cr = lookup({"ns": "ftbquests", "key": "quest.0A1B.quest_desc#0"})
+        other = lookup({"ns": "ftbquests", "key": "quest.FFFF.title"})
+        # 扱う MOD の名前は、1 語でも、物の名前のキーでなくても使う。親の MOD の名前も使う
+        self.assertEqual((about_cr["belt"][1], about_cr["when used"][1], about_cr["wrench"][1]),
+                         ("メカニカルベルト", "ブレイズバーナーに使ったとき", "レンチ"))
+        self.assertEqual(lookup({"ns": "ftbquests", "key": "task.0C2D.title"})["core"][1:3], ("コア", "names"))  # 機械の訳も
+        # ほかの MOD の名前は、物の名前のキーに付いた 2 語以上のものだけ。1 語の名前は当てない
+        for name in ("belt", "mine", "when used", "wrench", "core"):
+            self.assertNotIn(name, other)
+        self.assertEqual((other["mechanical press"][1], other["rocket launcher"][1]), ("メカニカルプレス", "ロケットランチャー"))
+        self.assertNotIn("mine", about_cr)
+        # MOD によって訳が違う名前は、どちらも扱わないクエストには当てない
+        self.assertNotIn("steel tank", other)
+        # バニラの名前は、どのクエストにも
+        self.assertEqual(other["water"][1], "水")
+        # MOD の文は、今までどおり 1 つの辞書（その MOD の名前だけ）
+        self.assertEqual(set(g.term_lookup(db, "cr", ["m"])({"ns": "cr", "key": "x"})) - set(g.vanilla),
+                         {"belt", "mechanical press", "when used", "wrench"})
+        # 下ごしらえと、囲まれた語句の拾い方も、行ごとの辞書を使う
+        rows = [{"id": 1, "ns": "ftbquests", "key": "quest.0A1B.title", "src_text": "It doesn't Mine, but &eBelts&r move items"},
+                {"id": 2, "ns": "ftbquests", "key": "quest.FFFF.title", "src_text": "It doesn't Mine, but &eBelts&r move items"}]
+        items = llm.prepare(rows, lookup)
+        self.assertEqual([it.sent for it in items], ["It doesn't Mine, but ⟦0⟧メカニカルベルト⟦1⟧ move items",
+                                                     "It doesn't Mine, but ⟦0⟧Belts⟦1⟧ move items"])
+        needed = plan.needed_terms(db, g, rows, ["m"], "m", create=False)
+        self.assertEqual([r["src_text"] for r in needed], ["Belts"])   # 扱わないクエストの Belts は、語句として訳す
+
 
 class SnbtTest(unittest.TestCase):
     def test_parse(self):
@@ -565,6 +615,16 @@ class SnbtTest(unittest.TestCase):
         self.assertNotIn("0E3F", mods)                                # バニラのアイテムだけのクエスト
         self.assertEqual(ingest.quest_object_id("quest.0a1b.quest_desc#3"), "0A1B")
         self.assertIsNone(ingest.quest_object_id("mctl.term.speed"))
+        # 章の主な MOD: 扱う MOD が分かるクエスト（2 個）の 10% 以上が扱っている MOD を、章の中の id の全部に付ける
+        chapter["id"] = "7F7F"
+        main = ingest.chapter_mods_of(chapter)
+        self.assertEqual(main["0E3F"], {"mekanism", "alltheores"})    # タスクにバニラのアイテムしか無いクエストにも付く
+        self.assertEqual(set(main), {"7F7F", "0A1B", "0C2D", "0E3F", "11AA", "33CC", "44DD", "55EE"})   # 報酬の id には付けない
+        # 何でも少しずつ出てくる章では、多く出てくる MOD だけを拾う
+        quests = [{"id": f"A{i:03X}", "tasks": [{"id": f"B{i:03X}", "item": "bees:comb", "type": "item"}]} for i in range(20)]
+        quests[0]["tasks"].append({"id": "C000", "item": "rare:ingot", "type": "item"})
+        self.assertEqual(ingest.chapter_mods_of({"id": "9E9E", "quests": quests})["9E9E"], {"bees"})
+        self.assertEqual(ingest.chapter_mods_of({"id": "1D1D", "quests": [{"id": "2E2E", "tasks": []}]}), {})
 
     def test_mod_parents(self):
         toml = '''

@@ -218,12 +218,47 @@ def quest_mods_of(chapter):
     return out
 
 
+# 章の「主な MOD」と見なす割合。扱う MOD が分かるクエストのうち、これ以上の割合が扱っている MOD
+CHAPTER_MOD_SHARE = 0.10
+
+
+def chapter_mods_of(chapter):
+    """章の定義から、id → その章の主な MOD の集まり。
+
+    タスクにアイテムが無いクエスト（チェックを付けるだけの説明のクエストなど）は、`quest_mods_of` では
+    扱う MOD が分からない。そういうクエストの文にも章の MOD の名前を当てられるように、章の主な MOD を
+    章・クエスト・タスク・画像の id の全部に付ける。主な MOD は、扱う MOD が分かるクエストのうち
+    `CHAPTER_MOD_SHARE` 以上が扱っているもの（何でも少しずつ出てくる章で、全部の MOD を拾わないため）。
+    """
+    quests = [q for q in chapter.get("quests", []) if isinstance(q, dict)]
+    own = quest_mods_of(chapter)
+    counts, known = {}, 0
+    for quest in quests:
+        mods = own.get(quest["id"].upper()) if isinstance(quest.get("id"), str) else None
+        if mods:
+            known += 1
+            for mod in mods:
+                counts[mod] = counts.get(mod, 0) + 1
+    main = {mod for mod, n in counts.items() if n >= CHAPTER_MOD_SHARE * known}
+    if not main:
+        return {}
+    objects = [chapter] + quests + [i for i in chapter.get("images", []) or [] if isinstance(i, dict)]
+    for quest in quests:
+        objects += [t for t in quest.get("tasks", []) if isinstance(t, dict)]
+    return {obj["id"].upper(): main for obj in objects if isinstance(obj.get("id"), str)}
+
+
 def ingest_quest_defs(db, path):
-    """クエストの定義（`quests/chapters/` の章のファイル）を取り込む。返すのは、扱う MOD が分かったクエストとタスクの数。"""
-    mods = quest_mods_of(snbt.parse(open(path, encoding="utf-8-sig").read()))
-    for obj_id, namespaces in mods.items():
-        db.executemany("INSERT OR IGNORE INTO quest_mods(obj_id, ns) VALUES (?,?)",
-                       [(obj_id, ns) for ns in sorted(namespaces)])
+    """クエストの定義（`quests/chapters/` の章のファイル）を取り込む。返すのは、扱う MOD が分かったクエストとタスクの数。
+
+    クエストごとの MOD（`quest_mods_of`）と、章の主な MOD（`chapter_mods_of`）の両方を入れる。
+    """
+    chapter = snbt.parse(open(path, encoding="utf-8-sig").read())
+    mods = quest_mods_of(chapter)
+    for found in (mods, chapter_mods_of(chapter)):
+        for obj_id, namespaces in found.items():
+            db.executemany("INSERT OR IGNORE INTO quest_mods(obj_id, ns) VALUES (?,?)",
+                           [(obj_id, ns) for ns in sorted(namespaces)])
     db.commit()
     return len(mods)
 

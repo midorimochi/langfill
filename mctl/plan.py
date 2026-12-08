@@ -112,17 +112,17 @@ def needed_terms(db, glossary, rows, term_models, label, create=True, skip=()):
     語句は原文と同じ表（kind = 'term'、キーは `mctl.term.<名前>`）に入れる。名前空間ごとに 1 つの訳を持ち、
     大文字と小文字、単数と複数は同じ語句として扱う。意味の手がかりに、最初に出てきた文を一緒に渡す。
     その文が扱っている MOD 自身の訳で決まる語句（`Glossary.human_wrapped`）は、訳さない。
-    skip は `Glossary.term_dict` に渡す（使わない訳）。
+    skip は `Glossary.term_lookup` に渡す（使わない訳）。
     """
     found, dicts = {}, {}
     for r in rows:
         ns = r["ns"]
         if ns not in dicts:
-            dicts[ns] = glossary.term_dict(db, ns, term_models, skip=skip)
+            dicts[ns] = glossary.term_lookup(db, ns, term_models, skip=skip)
         human = glossary.human_for(db, ns, r["key"])
         for chunk, _ in prep.split_breaks(r["src_text"]):
             masked = prep.mask(chunk)
-            sent, _ = prep.apply_terms(masked.core, dicts[ns])
+            sent, _ = prep.apply_terms(masked.core, dicts[ns](r))
             for _, _, text in prep.wrapped_spans(sent, masked):
                 if prep.term_key(text) in human:
                     continue

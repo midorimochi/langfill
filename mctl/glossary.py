@@ -71,6 +71,7 @@ class Glossary:
         self._existing = {}
         self._human = {}
         self._mod_names = {}
+        self._human_by_mod = {}
         self.vanilla = {}
         # 色の名前（Cyan = 青緑色 など）。記号に囲まれた語句にだけ使う
         self.vanilla_colors = {term_key(text): ja[key] for key, text in en.items()
@@ -90,6 +91,7 @@ class Glossary:
 
     def term_dict(self, db, ns, models, locale="ja_jp", skip=()):
         """その名前空間の文を訳す時に使う辞書。使うのは `name_like` を通る短い文字列だけ。
+        クエストの文を訳す時は、行ごとに辞書を決める `term_lookup` を使う（ここが返すのは、絞る前の全部）。
 
         - MOD 自身の訳: 同じ名前空間のもの。クエストの時は、取り込んだ全部の MOD のもの
         - 親の MOD 自身の訳（`parents`）: 自分の MOD 自身の訳に無い名前だけ。機械の訳よりは優先する
@@ -124,6 +126,92 @@ class Glossary:
                 terms.update({k: (v[0], v[1], "parent") for k, v in self._human_names(db, parent, locale).items()})
         terms.update(self._human_names(db, ns, locale))
         return terms
+
+    def term_lookup(self, db, ns, models, locale="ja_jp", skip=()):
+        """原文の行 → その行を訳す時に使う辞書（`term_dict` と同じ形）を返す関数。
+
+        MOD の文は、どの行も `term_dict` の辞書。クエストの文は、行ごとに違う。取り込んだ全部の MOD の名前を
+        どのクエストにも当てると、関係のない MOD の 1 語の名前が、ふつうの文の単語に当たる
+        （ある MOD のアイテム Mine = 地雷 が、"it doesn't Mine" に当たった）。そこで:
+
+        - そのクエストが扱う MOD（`related_mods`）と、その親の MOD の名前: `name_like` を通るもの全部
+        - ほかの MOD の名前: 物の名前のキー（item.・block. など）に付いた、2 語以上の名前だけ。
+          MOD によって訳が違う名前は入れない（どの MOD の物を指しているか分からない）。バニラに同じ名前があれば、バニラの訳
+        - バニラの名前と、MOD の名前（英語のまま）: どのクエストにも
+        """
+        if ns != QUEST_NS:
+            terms = self.term_dict(db, ns, models, locale, skip)
+            return lambda row: terms
+        human, machine = self._names_by_mod(db, models, locale, skip)
+        shared = self._shared_names(human, machine)
+        mod_names = self.mod_names(db, ns)
+        cache = {}
+
+        def lookup(row):
+            mods = self.related_mods(db, row["ns"], row["key"])
+            if mods not in cache:
+                parents = sorted({p for m in mods for p in self.parents(db, m)} - set(mods))
+                # 後に入れたものが勝つ。親より扱う MOD、機械の訳より MOD 自身の訳。名前の順で先の MOD を優先する
+                groups = [m for group in (parents, mods) for m in reversed(group)]
+                terms = dict(shared)
+                terms.update(self.vanilla)  # ほかの MOD の名前より、バニラの名前（Dragon's Breath = ドラゴンブレス）
+                for m in groups:
+                    terms.update({k: v[:5] for k, v in machine.get(m, {}).items()})
+                terms.update(mod_names)
+                for m in groups:
+                    terms.update({k: v[:3] for k, v in human.get(m, {}).items()})
+                cache[mods] = terms
+            return cache[mods]
+        return lookup
+
+    def _names_by_mod(self, db, models, locale, skip=()):
+        """名前として使える訳を、MOD ごとに分けたもの。返すのは (MOD 自身の訳, 機械の訳)。
+        どちらも 名前空間 → 小文字の英語 → 値。値は `term_dict` と同じ並びで、最後にその名前のキーを足してある。"""
+        machine = {}
+        if locale not in self._human_by_mod:  # MOD 自身の訳は、動いている間に変わらない
+            human = self._human_by_mod[locale] = {}
+            for r in db.execute(
+                    """SELECT s.ns, s.key, s.src_text AS en, e.text AS ja FROM strings s
+                       JOIN existing e ON e.key = s.key AND e.locale = :locale
+                       WHERE s.kind = 'lang' AND length(s.src_text) <= :max AND e.text <> s.src_text""",
+                    {"locale": locale, "max": MAX_TERM_CHARS}):
+                if name_like(r["key"], r["en"]) and _ja_name_ok(r["ja"]):
+                    human.setdefault(r["ns"], {}).setdefault(r["en"].lower(), (r["en"], r["ja"], "mod", r["key"]))
+        human = self._human_by_mod[locale]
+        for model in models:
+            for r in db.execute(
+                    """SELECT s.id, s.ns, s.key, s.src_text AS en, t.text AS ja FROM strings s
+                       JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'
+                            AND t.model = :model
+                       WHERE s.kind = 'lang' AND length(s.src_text) <= :max ORDER BY t.id DESC""",
+                    {"locale": locale, "max": MAX_TERM_CHARS, "model": model}):
+                if (model, r["ns"]) in skip:
+                    continue
+                if name_like(r["key"], r["en"]) and _ja_name_ok(r["ja"]):
+                    machine.setdefault(r["ns"], {}).setdefault(
+                        r["en"].lower(), (r["en"], r["ja"], "names", r["id"], model, r["key"]))
+        return human, machine
+
+    @staticmethod
+    def _shared_names(human, machine):
+        """どのクエストにも使う、MOD の物の名前。物の名前のキーに付いた 2 語以上の名前のうち、訳が 1 通りのもの。
+        MOD 自身の訳がある名前は、機械の訳を見ない。"""
+        def pool(by_mod):
+            found = {}
+            for names in by_mod.values():
+                for low, value in names.items():
+                    if len(value[0].split()) >= 2 and value[-1].split(".", 1)[0] in NAME_KEY_HEADS:
+                        found.setdefault(low, {}).setdefault(value[1], value)
+            return found
+
+        by_human, out = pool(human), {}
+        for low, translations in pool(machine).items():
+            if low not in by_human and len(translations) == 1:
+                out[low] = next(iter(translations.values()))[:5]
+        for low, translations in by_human.items():
+            if len(translations) == 1:
+                out[low] = next(iter(translations.values()))[:3]
+        return out
 
     def mod_names(self, db, ns):
         """MOD の名前。小文字の英語 → (英語, 英語, "modname")。英語のまま使う（訳さない）。
