@@ -10,7 +10,7 @@ In development. Nothing has been released yet.
 
 - This repository contains the **translation server** (Python, in `mctl/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
 - The client mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. There is no download yet.
-- FTB Quests support is experimental: it has only been tried in a development client (single player), and the test server has translations for only a small sample of quests.
+- FTB Quests support is experimental: it has been tried in a development client and in one real modpack, in single player only. Joining a multiplayer server has not been tried yet.
 - The server has only been run locally (`127.0.0.1`). There is no public instance.
 
 ## How it works
