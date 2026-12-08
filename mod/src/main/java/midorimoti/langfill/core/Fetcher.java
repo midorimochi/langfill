@@ -1,0 +1,218 @@
+package midorimoti.langfill.core;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/**
+ * 翻訳サーバーから束を取ってきて、手元に保存する。無い jar は訳を頼む。
+ *
+ * サーバーに送るのは、jar の SHA-1 と言語だけ（ファイル名・パス・MOD の一覧の名前は送らない）。
+ * サーバーの答えは信用しない: 大きさに上限を付け、形を確かめ、保存するファイルの名前は自分で計算した SHA-1 にする。
+ */
+public final class Fetcher {
+	/** 束 1 つの大きさの上限（バイト）。 */
+	public static final int MAX_BUNDLE_BYTES = 16 * 1024 * 1024;
+	private static final int MAX_REQUEST_JARS = 500;
+	private static final int MAX_FAILURES = 3;
+
+	/** 確かめ直すまでの時間（秒）。状態ごと。 */
+	private static final Map<String, Long> RECHECK = Map.of(
+			"ok", 24L * 3600,          // そろった束は 1 日に 1 回まで
+			"partial", 3600L,          // 途中の束は 1 時間
+			"queued", 600L,            // 訳を頼んである
+			"unknown", 600L,           // 頼めなかった
+			"refused", 3600L,          // サーバーの上限で断られた
+			"failed", 24L * 3600,      // サーバーの側で失敗した
+			"unavailable", 7L * 24 * 3600);  // サーバーが jar を手に入れられなかった
+
+	private final Store store;
+	private final String base;
+	private final String locale;
+	private final String userAgent;
+	private final LongSupplier now;
+	private final Consumer<String> log;
+	private final HttpClient http = HttpClient.newBuilder()
+			.connectTimeout(Duration.ofSeconds(5))
+			.followRedirects(HttpClient.Redirect.NEVER)
+			.build();
+
+	/** 取りに行った結果の数え上げ。 */
+	public static final class Result {
+		public int fresh;      // 新しく取った・中身が変わった束
+		public int same;       // 変わっていなかった束
+		public int skipped;    // まだ確かめ直す時刻でない jar
+		public int requested;  // 訳を頼んだ jar
+		public int missing;    // サーバーが持っていない（頼めない・断られたものを含む）
+		public String stopped; // 途中でやめた理由（無ければ null）
+
+		@Override
+		public String toString() {
+			return "新しい束 " + fresh + "、変わらず " + same + "、まだ確かめない " + skipped + "、訳を頼んだ " + requested
+					+ "、サーバーに無い " + missing + (stopped == null ? "" : "、途中でやめた（" + stopped + "）");
+		}
+	}
+
+	/**
+	 * @param baseUrl サーバーの URL（http か https）
+	 * @param now 今の時刻（エポックからの秒）
+	 */
+	public Fetcher(Store store, String baseUrl, String locale, String userAgent, LongSupplier now, Consumer<String> log) {
+		URI uri = URI.create(baseUrl);
+		if (uri.getHost() == null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+			throw new IllegalArgumentException("サーバーの URL は http か https で書く");
+		}
+		this.store = store;
+		this.base = baseUrl.replaceAll("/+$", "");
+		this.locale = locale;
+		this.userAgent = userAgent;
+		this.now = now;
+		this.log = log;
+	}
+
+	public Result run(Collection<String> sha1s) {
+		Result result = new Result();
+		Map<String, Store.Check> state = store.loadState(locale);
+		state.keySet().retainAll(sha1s);  // もう入っていない jar の記録は捨てる
+		List<String> unknown = new ArrayList<>();
+		int failures = 0;
+		for (String sha1 : sha1s) {
+			Store.Check check = state.computeIfAbsent(sha1, k -> new Store.Check());
+			boolean have = store.readBundle(locale, sha1) != null;
+			if (check.status != null && now.getAsLong() - check.checked < RECHECK.getOrDefault(check.status, 600L)
+					&& (have || !"ok".equals(check.status) && !"partial".equals(check.status))) {
+				result.skipped++;
+				continue;
+			}
+			try {
+				HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "/v1/bundle/" + locale + "/" + sha1 + ".json"))
+						.timeout(Duration.ofSeconds(20)).header("User-Agent", userAgent).header("Accept", "application/json");
+				if (have && check.etag != null) {
+					request.header("If-None-Match", check.etag);
+				}
+				HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+				int code = response.statusCode();
+				byte[] body = readLimited(response.body(), code == 200 ? MAX_BUNDLE_BYTES : 4096);
+				if (code == 200) {
+					if (body == null) {
+						throw new IOException("束が大きすぎる");
+					}
+					Bundle bundle = Bundle.parse(new InputStreamReader(new ByteArrayInputStream(body), StandardCharsets.UTF_8), locale, sha1);
+					store.writeBundle(locale, sha1, body);
+					check.etag = response.headers().firstValue("ETag").orElse(null);
+					check.status = bundle.isComplete() ? "ok" : "partial";
+					check.checked = now.getAsLong();
+					result.fresh++;
+				} else if (code == 304) {
+					check.checked = now.getAsLong();
+					result.same++;
+				} else if (code == 404) {
+					unknown.add(sha1);
+				} else if (code == 429) {
+					result.stopped = "サーバーの回数の上限";
+					break;
+				} else {
+					throw new IOException("サーバーの答えが " + code);
+				}
+				failures = 0;
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				result.stopped = "止められた";
+				break;
+			} catch (IOException | RuntimeException e) {
+				if (++failures >= MAX_FAILURES) {
+					result.stopped = "サーバーにつながらない: " + e;
+					break;
+				}
+			}
+		}
+		if (result.stopped == null) {
+			request(unknown, state, result);
+		}
+		store.saveState(locale, state);
+		return result;
+	}
+
+	/** サーバーが持っていない jar の訳を頼む。 */
+	private void request(List<String> unknown, Map<String, Store.Check> state, Result result) {
+		for (int from = 0; from < unknown.size(); from += MAX_REQUEST_JARS) {
+			List<String> part = unknown.subList(from, Math.min(from + MAX_REQUEST_JARS, unknown.size()));
+			Map<String, String> answer = Map.of();
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("locale", locale);
+				JsonArray jars = new JsonArray();
+				part.forEach(jars::add);
+				body.add("jars", jars);
+				HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/v1/request"))
+						.timeout(Duration.ofSeconds(20)).header("User-Agent", userAgent)
+						.header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
+				HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+				byte[] bytes = readLimited(response.body(), 1024 * 1024);
+				if (response.statusCode() == 200 && bytes != null) {
+					answer = parseStates(bytes);
+				} else {
+					log.accept("訳の依頼が通らなかった（サーバーの答えが " + response.statusCode() + "）");
+				}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			} catch (IOException | RuntimeException e) {
+				log.accept("訳の依頼が通らなかった（" + e + "）");
+			}
+			for (String sha1 : part) {
+				String status = answer.getOrDefault(sha1, "unknown");
+				// ready・partial は「束がある」という答え。次に確かめる時に取る
+				Store.Check check = state.get(sha1);
+				check.status = RECHECK.containsKey(status) ? status : "queued";
+				check.checked = now.getAsLong();
+				check.etag = null;
+				if ("queued".equals(check.status) || "partial".equals(check.status)) {
+					result.requested++;
+				} else {
+					result.missing++;
+				}
+			}
+		}
+	}
+
+	private static Map<String, String> parseStates(byte[] bytes) {
+		Map<String, String> out = new java.util.HashMap<>();
+		JsonElement root = JsonParser.parseReader(new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8));
+		if (root.isJsonObject() && root.getAsJsonObject().get("jars") instanceof JsonObject jars) {
+			for (Map.Entry<String, JsonElement> e : jars.entrySet()) {
+				if (e.getValue().isJsonPrimitive() && e.getValue().getAsJsonPrimitive().isString()) {
+					out.put(e.getKey(), e.getValue().getAsString());
+				}
+			}
+		}
+		return out;
+	}
+
+	/** 上限まで読む。上限を越えたら null（残りは読まずに閉じる）。 */
+	private static byte[] readLimited(InputStream in, int limit) throws IOException {
+		try (in) {
+			byte[] data = in.readNBytes(limit + 1);
+			return data.length > limit ? null : data;
+		}
+	}
+}

@@ -8,8 +8,8 @@ Many mods ship without a `ja_jp` language file, or with one that is missing keys
 
 In development. Nothing has been released yet.
 
-- This repository currently contains the **translation server** (Python).
-- The **client mod** (NeoForge, Minecraft 1.21.1) has not been written yet.
+- This repository contains the **translation server** (Python, in `mctl/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
+- The client mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. There is no download yet.
 - The server has only been run locally (`127.0.0.1`). There is no public instance.
 
 ## How it works
@@ -49,6 +49,22 @@ python -m venv .venv
 - Tests: `.venv\Scripts\python -m unittest discover tests`
 
 The sample data used during development (mod jars, the vanilla language files and modpack quest files) belongs to other people and is not included in this repository. Commands and tests that read from `samples/` will not work without it.
+
+## Building the client mod (development)
+
+Requires JDK 21.
+
+```
+cd mod
+gradlew build
+```
+
+The jar is written to `mod/build/libs/`. Unit tests run with `gradlew test`.
+
+- The mod only does something when the game language is Japanese (`ja_jp`).
+- It sends the SHA-1 of each installed mod jar and the game language to the translation server. It does not send file names, paths or any other data.
+- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl` and `disabledNamespaces`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
+- Bundles are cached in the `langfill/` folder inside the game directory.
 
 ### API
 

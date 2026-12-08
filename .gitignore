@@ -17,3 +17,9 @@ README.ja.md
 CLAUDE.md
 DESIGN.md
 RETRANSLATE.md
+
+# クライアントの MOD（mod/）のビルドの成果物と、開発用の起動のフォルダー
+mod/.gradle/
+mod/build/
+mod/run/
+mod/runs/

@@ -1,0 +1,29 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "0BSD"
+issueTrackerURL = "https://github.com/midorimochi/langfill/issues"
+
+[[mods]]
+	modId = "${mod_id}"
+	version = "${mod_version}"
+	displayName = "LangFill"
+	authors = "midorimoti"
+	displayURL = "https://midorimochi.github.io/langfill/"
+	description = '''ほかの MOD の日本語が無い所を、翻訳サーバーから取ってきた訳で埋める（クライアントだけで動く）'''
+
+[[mixins]]
+	config = "${mod_id}.mixins.json"
+
+[[dependencies.${mod_id}]]
+	modId = "neoforge"
+	type = "required"
+	versionRange = "[21.1,)"
+	ordering = "NONE"
+	side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+	modId = "minecraft"
+	type = "required"
+	versionRange = "[${minecraft_version}]"
+	ordering = "NONE"
+	side = "CLIENT"

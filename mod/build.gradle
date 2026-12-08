@@ -1,0 +1,76 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = project.mod_version
+group = project.mod_group
+
+base {
+	archivesName = "langfill-neoforge-${project.minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+	mavenCentral()
+}
+
+neoForge {
+	version = project.neo_version
+
+	runs {
+		client {
+			client()
+			jvmArgument '-Xmx2G'
+			// 確かめたいキーの、当てた後の値をログに出す（例: -PlangfillDebugKeys=item.foo.bar,block.foo.baz）
+			if (project.hasProperty('langfillDebugDelayMs')) {
+				systemProperty 'langfill.debugDelayMs', project.property('langfillDebugDelayMs').toString()
+			}
+			if (project.hasProperty('langfillDebugKeys')) {
+				systemProperty 'langfill.debugKeys', project.property('langfillDebugKeys').toString()
+			}
+		}
+		configureEach {
+			// ゲームの側の文字コードは UTF-8 にする（gradle.properties で Gradle の文字コードを変えてあるので、はっきり書く）
+			jvmArgument '-Dfile.encoding=UTF-8'
+			logLevel = org.slf4j.event.Level.INFO
+		}
+	}
+
+	mods {
+		"${project.mod_id}" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+dependencies {
+	// 単体テスト（core パッケージだけ。Minecraft のクラスには触らないので、Gson を自分で足す）
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testImplementation 'com.google.code.gson:gson:2.11.0'
+}
+
+test {
+	useJUnitPlatform()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+}
+
+processResources {
+	// Gradle の文字コードを変えてあるので、置き換える時の文字コードをはっきり書く
+	filteringCharset = 'UTF-8'
+	def props = [
+		mod_id: project.mod_id,
+		mod_version: project.mod_version,
+		minecraft_version: project.minecraft_version,
+		neo_version: project.neo_version
+	]
+	inputs.properties props
+	filesMatching('META-INF/neoforge.mods.toml') {
+		expand props
+	}
+}
