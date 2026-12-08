@@ -1,0 +1,12 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "midorimoti.langfill.mixin.ftbquests",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"TranslationManagerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}

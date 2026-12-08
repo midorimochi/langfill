@@ -1,6 +1,7 @@
 package midorimoti.langfill;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -9,10 +10,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 
 import com.mojang.logging.LogUtils;
 import midorimoti.langfill.core.Fetcher;
 import midorimoti.langfill.core.Index;
+import midorimoti.langfill.core.QuestCache;
+import midorimoti.langfill.core.QuestFiller;
 import midorimoti.langfill.core.Store;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -76,6 +80,11 @@ public final class LangFill {
 		return current;
 	}
 
+	/** クエストの訳を使う時の用意。設定で切ってある時・対応していない言語の時は null。 */
+	static Session questSession(String locale) {
+		return Config.quests() ? session(locale) : null;
+	}
+
 	/** 次に画面が空いた時に、言語だけを読み込み直す。 */
 	static void requestReload() {
 		reloadWanted = true;
@@ -103,6 +112,11 @@ public final class LangFill {
 		private volatile boolean missedLoad;
 		/** 最後の言語の読み込みが使った束（まだ読み込みが来ていなければ null） */
 		private volatile Index used;
+		private volatile Store store;
+		private volatile Fetcher fetcher;
+		/** クエストの訳の手元の保存（読めるまでは null） */
+		private volatile QuestCache quests;
+		private final List<Runnable> questWaiters = new ArrayList<>();
 
 		Session(String locale) {
 			this.locale = locale;
@@ -136,10 +150,51 @@ public final class LangFill {
 			return missedLoad || used != null && used != fresh;
 		}
 
+		QuestCache quests() {
+			return quests;
+		}
+
+		/** クエストの訳の手元の保存が読めた時に呼ぶ（もう読めていれば、すぐ呼ぶ）。 */
+		void whenQuestsReady(Runnable then) {
+			synchronized (questWaiters) {
+				if (quests == null) {
+					questWaiters.add(then);
+					return;
+				}
+			}
+			then.run();
+		}
+
+		/** 裏のスレッドで、クエストの訳をサーバーに聞く。終わったら done に、新しく入った訳の数を渡す。 */
+		void askQuests(List<QuestFiller.Ask> asks, IntConsumer done) {
+			WORKER.execute(() -> {
+				int added = 0;
+				try {
+					Fetcher f = fetcher;
+					QuestCache cache = quests;
+					if (f != null && cache != null) {
+						long t0 = System.nanoTime();
+						long now = System.currentTimeMillis() / 1000;
+						added = cache.record(asks, f.lookup(QuestFiller.NAMESPACE, asks), now);
+						cache.save(store.questCacheFile(locale));
+						LOGGER.info("LangFill: クエスト: サーバーに {} 個聞いて、訳が {} 個あった（{} ms）", asks.size(), added,
+								(System.nanoTime() - t0) / 1_000_000);
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				} catch (Throwable t) {
+					LOGGER.warn("LangFill: クエストの訳を聞けなかった（{}）", t.toString());
+				} finally {
+					done.accept(added);
+				}
+			});
+		}
+
 		private void run() {
 			try {
 				long t0 = System.nanoTime();
 				Store store = new Store(FMLPaths.GAMEDIR.get().resolve(MOD_ID));
+				this.store = store;
 				List<Path> jars = Jars.installed();
 				Map<Path, String> hashes = store.jarHashes(jars);
 				Set<String> sha1s = new LinkedHashSet<>(hashes.values());
@@ -150,17 +205,31 @@ public final class LangFill {
 				if (missedLoad && !index.isEmpty()) {
 					requestReload();
 				}
+				String url = Config.serverUrl();
+				if (!url.isEmpty()) {
+					fetcher = new Fetcher(store, url, locale, "LangFill/" + version,
+							() -> System.currentTimeMillis() / 1000, message -> LOGGER.warn("LangFill: {}", message));
+				}
+				if (Config.quests()) {
+					QuestCache loaded = QuestCache.load(store.questCacheFile(locale));
+					List<Runnable> waiters;
+					synchronized (questWaiters) {
+						quests = loaded;
+						waiters = new ArrayList<>(questWaiters);
+						questWaiters.clear();
+					}
+					LOGGER.info("LangFill: クエストの手元の訳 {} 個", loaded.size());
+					waiters.forEach(Runnable::run);
+				}
 				long delay = Long.getLong("langfill.debugDelayMs", 0L);  // 確認用: サーバーに聞くのを遅らせる
 				if (delay > 0) {
 					Thread.sleep(delay);
 				}
-				String url = Config.serverUrl();
-				if (url.isEmpty()) {
+				Fetcher fetcher = this.fetcher;
+				if (fetcher == null) {
 					LOGGER.info("LangFill: サーバーの URL が空なので、つながない");
 					return;
 				}
-				Fetcher fetcher = new Fetcher(store, url, locale, "LangFill/" + version,
-						() -> System.currentTimeMillis() / 1000, message -> LOGGER.warn("LangFill: {}", message));
 				Fetcher.Result result = fetcher.run(sha1s);
 				LOGGER.info("LangFill: サーバー（{}）: {}", url, result);
 				if (result.fresh > 0) {

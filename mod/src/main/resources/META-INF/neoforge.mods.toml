@@ -14,6 +14,10 @@ issueTrackerURL = "https://github.com/midorimochi/langfill/issues"
 [[mixins]]
 	config = "${mod_id}.mixins.json"
 
+# FTB Quests が入っている時だけ効く mixin（無くても、版が違っても、起動は止めない）
+[[mixins]]
+	config = "${mod_id}.ftbquests.mixins.json"
+
 [[dependencies.${mod_id}]]
 	modId = "neoforge"
 	type = "required"

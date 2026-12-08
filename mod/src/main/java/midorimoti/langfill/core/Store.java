@@ -155,6 +155,14 @@ public final class Store {
 		writeObject(stateFile(locale), GSON.toJsonTree(state).getAsJsonObject());
 	}
 
+	/** クエストの訳の保存先。 */
+	public Path questCacheFile(String locale) {
+		if (!LOCALE.matcher(locale).matches()) {
+			throw new IllegalArgumentException("言語の形が違う");
+		}
+		return root.resolve("quests-" + locale + ".json");
+	}
+
 	private Path stateFile(String locale) {
 		if (!LOCALE.matcher(locale).matches()) {
 			throw new IllegalArgumentException("言語の形が違う");

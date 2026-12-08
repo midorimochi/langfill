@@ -10,6 +10,7 @@ In development. Nothing has been released yet.
 
 - This repository contains the **translation server** (Python, in `mctl/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
 - The client mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. There is no download yet.
+- FTB Quests support is experimental: it has only been tried in a development client (single player), and the test server has translations for only a small sample of quests.
 - The server has only been run locally (`127.0.0.1`). There is no public instance.
 
 ## How it works
@@ -62,9 +63,10 @@ gradlew build
 The jar is written to `mod/build/libs/`. Unit tests run with `gradlew test`.
 
 - The mod only does something when the game language is Japanese (`ja_jp`).
-- It sends the SHA-1 of each installed mod jar and the game language to the translation server. It does not send file names, paths or any other data.
-- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl` and `disabledNamespaces`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
-- Bundles are cached in the `langfill/` folder inside the game directory.
+- It sends the SHA-1 of each installed mod jar and the game language to the translation server. It does not send file names or paths.
+- When FTB Quests is installed, the mod also fills in quest titles and descriptions. For that it sends the quest keys (object ids) and a hash of each English quest text; the text itself is never sent. This is on by default and can be turned off with `quests = false`, in which case no quest data is sent. FTB Quests is not needed to build or run the mod.
+- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces` and `quests`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
+- Bundles and quest translations are cached in the `langfill/` folder inside the game directory.
 
 ### API
 

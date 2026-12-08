@@ -22,12 +22,19 @@ final class Config {
 
 	private static final ModConfigSpec.ConfigValue<String> SERVER_URL = BUILDER
 			.comment("翻訳サーバーの URL。空にするとサーバーにつながず、手元に保存してある訳だけを使う。",
-					"サーバーに送るのは、入っている MOD の jar の SHA-1 と、ゲームの言語だけ")
+					"サーバーに送るのは、入っている MOD の jar の SHA-1 と、ゲームの言語。",
+					"quests が true で FTB Quests が入っている時は、quests の説明にある物も送る")
 			.define("serverUrl", DEFAULT_SERVER);
 
 	private static final ModConfigSpec.ConfigValue<List<? extends String>> DISABLED_NAMESPACES = BUILDER
 			.comment("訳を当てない MOD（lang の名前空間。例: [\"mekanism\", \"create\"]）")
 			.defineListAllowEmpty("disabledNamespaces", List.of(), () -> "", o -> o instanceof String);
+
+	private static final ModConfigSpec.BooleanValue QUESTS = BUILDER
+			.comment("true の時は、FTB Quests のクエストの文にも訳を当てる（FTB Quests が入っていなければ何もしない）。",
+					"この時は、クエストのキー（番号）と原文のハッシュもサーバーに送る（文章そのものは送らない）。",
+					"false にすると、クエストには触らず、クエストのキーとハッシュも送らない")
+			.define("quests", true);
 
 	static final ModConfigSpec SPEC = BUILDER.build();
 
@@ -47,6 +54,14 @@ final class Config {
 			return SERVER_URL.get().strip();
 		} catch (IllegalStateException e) {
 			return "";  // 読めない時は、つながない側に倒す
+		}
+	}
+
+	static boolean quests() {
+		try {
+			return QUESTS.get();
+		} catch (IllegalStateException e) {
+			return false;
 		}
 	}
 

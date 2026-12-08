@@ -32,6 +32,7 @@ public final class Fetcher {
 	/** 束 1 つの大きさの上限（バイト）。 */
 	public static final int MAX_BUNDLE_BYTES = 16 * 1024 * 1024;
 	private static final int MAX_REQUEST_JARS = 500;
+	private static final int MAX_LOOKUP_ITEMS = 2000;
 	private static final int MAX_FAILURES = 3;
 
 	/** 確かめ直すまでの時間（秒）。状態ごと。 */
@@ -193,6 +194,57 @@ public final class Fetcher {
 				}
 			}
 		}
+	}
+
+	/**
+	 * 訳を (キー, 原文のハッシュ) で引く（クエスト用）。送るのは名前空間・キー・ハッシュと言語だけで、文章は送らない。
+	 *
+	 * @return キー → 原文のハッシュと訳（訳があったものだけ）
+	 * @throws IOException サーバーにつながらない・断られた時（この時は「訳が無かった」とは扱わない）
+	 */
+	public Map<String, Bundle.Entry> lookup(String namespace, List<QuestFiller.Ask> asks) throws IOException, InterruptedException {
+		Map<String, Bundle.Entry> out = new java.util.HashMap<>();
+		for (int from = 0; from < asks.size(); from += MAX_LOOKUP_ITEMS) {
+			JsonArray items = new JsonArray();
+			for (QuestFiller.Ask ask : asks.subList(from, Math.min(from + MAX_LOOKUP_ITEMS, asks.size()))) {
+				JsonObject item = new JsonObject();
+				item.addProperty("ns", namespace);
+				item.addProperty("key", ask.key());
+				item.addProperty("h", ask.hash());
+				items.add(item);
+			}
+			JsonObject body = new JsonObject();
+			body.addProperty("locale", locale);
+			body.add("items", items);
+			HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/v1/lookup"))
+					.timeout(Duration.ofSeconds(30)).header("User-Agent", userAgent)
+					.header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
+			HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+			byte[] bytes = readLimited(response.body(), MAX_BUNDLE_BYTES);
+			if (response.statusCode() != 200 || bytes == null) {
+				throw new IOException("サーバーの答えが " + response.statusCode());
+			}
+			try {
+				JsonElement root = JsonParser.parseReader(new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8));
+				if (root.isJsonObject() && root.getAsJsonObject().get("found") instanceof JsonArray found) {
+					for (JsonElement e : found) {
+						if (e instanceof JsonObject o && namespace.equals(text(o, "ns")) && text(o, "key") != null
+								&& text(o, "h") != null && text(o, "t") != null) {
+							out.put(text(o, "key"), new Bundle.Entry(text(o, "h"), text(o, "t")));
+						}
+					}
+				}
+			} catch (RuntimeException e) {
+				throw new IOException("サーバーの答えが読めない", e);
+			}
+		}
+		return out;
+	}
+
+	private static String text(JsonObject o, String name) {
+		JsonElement e = o.get(name);
+		return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isString() ? e.getAsString() : null;
 	}
 
 	private static Map<String, String> parseStates(byte[] bytes) {
