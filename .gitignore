@@ -1,0 +1,17 @@
+# 秘密・環境
+.env
+.venv/
+__pycache__/
+
+# 訳の DB・取ってきた jar・書き出した物
+data/
+out/
+
+# 他人の著作物（MOD の jar・バニラの lang・クエストの原文）と、手元のサーバーの MOD の一覧
+samples/
+mc2-*.json
+
+# 公開しない文書（手元だけ）
+CLAUDE.md
+DESIGN.md
+RETRANSLATE.md

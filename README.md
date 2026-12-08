@@ -1,0 +1,66 @@
+# LangFill
+
+LangFill fills in missing Japanese translations for Minecraft mods.
+
+Many mods ship without a `ja_jp` language file, or with one that is missing keys. LangFill is a client-side mod that asks a shared translation server for those missing strings and shows them in game. Translations written by the mod authors always take priority; LangFill only fills the gaps.
+
+日本語の説明は [README.ja.md](README.ja.md) にあります。
+
+## Status
+
+In development. Nothing has been released yet.
+
+- This repository currently contains the **translation server** (Python).
+- The **client mod** (NeoForge, Minecraft 1.21.1) has not been written yet.
+- The server has only been run locally (`127.0.0.1`). There is no public instance.
+
+## How it works
+
+1. The client sends the SHA-1 of each installed mod file to the server.
+2. If the server already knows that file, it returns the translations it has, as a bundle keyed by language key and by a hash of the English source text. The client applies a translation only when its own English text has the same hash.
+3. If the server does not know the file, the request goes into a queue. A worker fetches the file, reads its English language file, and translates the strings that have no Japanese translation.
+4. Translation is done by an LLM. Every result goes through mechanical checks before it is stored (format specifiers, colour codes, line breaks, English left untranslated). Results that fail are not served.
+
+## How mod files are handled
+
+LangFill does **not** redistribute mods. The server only serves translated text. Players still download every mod from the original platform.
+
+- A file is looked up by its SHA-1 on Modrinth and downloaded from `cdn.modrinth.com` only.
+- The download is checked against the expected size and SHA-1 before it is used.
+- The server reads only `assets/*/lang/en_us.json`, `assets/*/lang/ja_jp.json` and the mod metadata (`mods.toml`), including those in jars bundled inside the mod. The jar is never executed, and it is deleted right after it has been read.
+- Each unique file is fetched at most once. There is a size limit per file, a daily download limit and a minimum interval between requests.
+- CurseForge support is planned. Files whose authors have disabled third-party distribution will not be fetched.
+
+### For mod authors
+
+If you do not want your mod to be translated by LangFill, please open an issue in this repository and it will be excluded.
+
+## Running the server (development)
+
+Requires Python 3.13.
+
+```
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m mctl serve
+.venv\Scripts\python -m mctl work
+```
+
+- `mctl serve` runs the API on `127.0.0.1:8787`.
+- `mctl work` processes the request queue. It needs API keys for the LLMs (Claude: see `.env.example`; Sarashina: the `SARASHINA_API_KEY` environment variable).
+- Tests: `.venv\Scripts\python -m unittest discover tests`
+
+The sample data used during development (mod jars, the vanilla language files and modpack quest files) belongs to other people and is not included in this repository. Commands and tests that read from `samples/` will not work without it.
+
+### API
+
+| Call | Purpose |
+|---|---|
+| `GET /v1/bundle/{locale}/{sha1}.json` | Translations for one mod file |
+| `POST /v1/lookup` | Look up translations by namespace, key and source hash |
+| `POST /v1/request` | Ask the server to process mod files it does not know yet |
+| `GET /v1/health` | Health check |
+
+## License
+
+[0BSD](LICENSE)
