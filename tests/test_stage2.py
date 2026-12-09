@@ -311,6 +311,31 @@ class WorkerTest(Stage2Case):
         self.assertEqual(self.state(), ["queued"])
         self.assertTrue(spot.paused(self.db))
 
+    def test_sarashina_stops_in_the_middle_after_failures_in_a_row(self):
+        # 回ごとの見張り（guard）が Sarashina の実行にも渡っていて、続けて 3 回失敗したら、残りの回を試さずに止まる
+        os.environ.pop("ANTHROPIC_API_KEY")
+        tried = []
+
+        def run(db, args):
+            run_id = db.execute("INSERT INTO runs(started, model, effort) VALUES (datetime('now'), ?, 'low')",
+                                (args.label,)).lastrowid
+            for n in range(10):  # 10 回に分けて訳す MOD
+                args.guard(args.model)
+                tried.append((args.model, n))
+                db.execute("INSERT INTO calls(run_id, n_strings, error) VALUES (?, 3, 'transient: HTTP 429')", (run_id,))
+                db.commit()
+
+        spot = self.spot(run)
+        ingest.ingest_jar(self.db, self.jar)
+        with self.assertRaises(worker.Paused):
+            spot.translate_ns(self.db, "demo")
+        self.assertEqual(tried, [("sarashina3.2-translate", 0), ("sarashina3.2-translate", 1), ("sarashina3.2-translate", 2)])
+        self.assertTrue(spot.paused(self.db))
+        # うまくいった回が間にあれば止めない
+        self.db.execute("DELETE FROM calls")
+        self.db.execute("INSERT INTO calls(run_id, n_strings, error) VALUES (1, 3, 'transient: x'), (1, 3, NULL), (1, 3, 'transient: x')")
+        spot.sarashina_guard(self.db, 0)("sarashina3-nano")
+
     def test_waits_survive_a_restart(self):
         # `--once` を繰り返し起動する時も、前の回の待ちを守る
         import tempfile

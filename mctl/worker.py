@@ -37,6 +37,10 @@ class OverBudget(llm.Fatal):
     """その場の翻訳の、1 日の上限に達した。"""
 
 
+class ProviderDown(llm.Fatal):
+    """呼び出しが続けて失敗した。そのプロバイダーを、しばらく使えない扱いにする。"""
+
+
 class Paused(Exception):
     """その場の翻訳が、今はどれも使えない。依頼は列に残して、後の回でやり直す。"""
 
@@ -140,6 +144,15 @@ class Spot:
             return False  # どちらも使わない設定（取り込みだけ）
         return not self.sarashina_ok() and not self.claude_ok(db)
 
+    def sarashina_guard(self, db, before, limit=3):
+        """Sarashina の呼び出しが続けて limit 回「今は無理」（回数の制限・サーバーの不調・通信の失敗）で終わったら止める。
+        大きい MOD の途中で無料枠が尽きた時に、残りの全部の回で断られる呼び出しを出し続けないため。"""
+        def check(model):
+            rows = db.execute("SELECT error FROM calls WHERE id > ? ORDER BY id DESC LIMIT ?", (before, limit)).fetchall()
+            if len(rows) == limit and all((r[0] or "").startswith("transient:") for r in rows):
+                raise ProviderDown(f"続けて {limit} 回の呼び出しが失敗した")
+        return check
+
     def _sarashina_down(self, ns, why):
         self.state.set(sarashina_blocked_until=self.clock() + self.cooldown)
         self.log(f"[worker] {ns}: Sarashina が使えない（{why}）。{int(self.cooldown)} 秒は試さない")
@@ -197,8 +210,8 @@ class Spot:
                 for model, effort, max_entries, max_chars in SARASHINA_STAGES:
                     self.run(db, make_args(model=model, effort=effort, ns=ns, label=self.sarashina_label,
                                            names_model=self.names_model, max_entries=max_entries, max_chars=max_chars,
-                                           done_labels=others))
-            except llm.Fatal as ex:  # キーが無い・認証の失敗・要求が通らない
+                                           done_labels=others, guard=self.sarashina_guard(db, before)))
+            except llm.Fatal as ex:  # キーが無い・認証の失敗・要求が通らない・続けて失敗した
                 self._sarashina_down(ns, f"{type(ex).__name__}: {ex}"[:200])
             # 呼び出しが 1 つ残らず「今は無理」（回数の制限・サーバーの不調・通信の失敗）で終わった時も、使えない扱いにする
             calls, bad = db.execute(
