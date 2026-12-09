@@ -1,0 +1,28 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "0BSD"
+issueTrackerURL = "https://github.com/midorimochi/langfill/issues"
+
+[[mods]]
+	modId = "${mod_id}"
+	version = "${mod_version}"
+	displayName = "LangFill"
+	authors = "midorimoti"
+	displayURL = "https://midorimochi.github.io/langfill/"
+	# クライアントだけの MOD。サーバーに無くても・版が違っても、サーバーの一覧で「非互換」と出さない
+	displayTest = "IGNORE_ALL_VERSION"
+	description = '''ほかの MOD の日本語が無い所を、翻訳サーバーから取ってきた訳で埋める（クライアントだけで動く）'''
+
+[[dependencies.${mod_id}]]
+	modId = "forge"
+	mandatory = true
+	versionRange = "[47,)"
+	ordering = "NONE"
+	side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+	modId = "minecraft"
+	mandatory = true
+	versionRange = "[${minecraft_version}]"
+	ordering = "NONE"
+	side = "CLIENT"

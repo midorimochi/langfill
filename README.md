@@ -8,8 +8,8 @@ Many mods ship without a `ja_jp` language file, or with one that is missing keys
 
 In development. Nothing has been released yet.
 
-- This repository contains the **translation server** (Python, in `mctl/`; the part that serves translations also exists as a small Rust binary, in `server/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
-- The client mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. There is no download yet.
+- This repository contains the **translation server** (Python, in `mctl/`; the part that serves translations also exists as a small Rust binary, in `server/`) and first versions of the **client mod**: NeoForge for Minecraft 1.21.1 (in `mod/`) and Forge for Minecraft 1.20.1 (in `mod-forge/`).
+- The NeoForge mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. The Forge mod has so far only been tried in a development client, together with FTB Quests. There is no download yet.
 - FTB Quests support is experimental: it has been tried in a development client and in one real modpack, in single player and on one multiplayer server.
 - The server has only been run on a private network. There is no public instance.
 
@@ -55,20 +55,34 @@ The sample data used during development (mod jars, the vanilla language files an
 
 ## Building the client mod (development)
 
-Requires JDK 21.
+There are two builds that share most of their code:
+
+| Folder | Loader | Minecraft | JDK |
+|---|---|---|---|
+| `mod/` | NeoForge | 1.21.1 | 21 |
+| `mod-forge/` | Forge | 1.20.1 | 21 to run Gradle, 17 to compile (Gradle looks for an installed JDK 17) |
 
 ```
 cd mod
 gradlew build
 ```
 
-The jar is written to `mod/build/libs/`. Unit tests run with `gradlew test`.
+```
+cd mod-forge
+gradlew build
+```
+
+The jars are written to `mod/build/libs/` and `mod-forge/build/libs/`. Unit tests run with `gradlew test` in `mod/`.
+
+- `mod/src/core/` (logic that does not touch the game, and the language files) and `mod/src/shared/` (code that uses only game classes that look the same in both versions) are compiled into both builds. Everything else (entry point, settings, screens, mixins, FTB Quests hook) exists once per loader, under the same class names.
+- Jars placed in `mod-forge/libs/` are loaded into the Forge development client (`gradlew runClient`). The folder is not part of this repository.
 
 - The mod only does something when the game language is Japanese (`ja_jp`).
 - It sends the SHA-1 of each installed mod jar and the game language to the translation server. It does not send file names or paths.
 - When FTB Quests is installed, the mod also fills in quest titles and descriptions. For that it sends the quest keys (object ids) and a hash of each English quest text; the text itself is never sent. This is on by default and can be turned off with `quests = false`, in which case no quest data is sent. FTB Quests is not needed to build or run the mod.
+- FTB Quests for Minecraft 1.20.1 has no translation table: quest texts are written directly into the pack's quest files. There the mod swaps the text at the moment it is displayed and leaves the quest data itself untouched, so editing quests in game never writes a translation into the pack. It uses the same keys as on 1.21.1 (`quest.<id>.title` and so on). On the server, `mctl ingest --legacy-quests <quests folder>` reads such a pack. Rewards inside reward tables have no id in this format and are not translated.
 - The mod has an in-game screen (mod list → LangFill → Config, or a key binding that is unbound by default). It shows whether the server can be reached, how many translations are in use and the status of each mod, and it can turn LangFill, FTB Quests support, notifications and single mods on or off and check the server for updates.
-- On the first launch the mod shows a short notice before the title screen: what it does, what it sends and how to turn it off. The notice only informs; it does not change what is sent.
+- On the first launch the mod shows a short notice before the title screen: what it does, what it sends and how to turn it off. The notice only informs; it does not change what is sent. If the game is not set to Japanese but the operating system is, the title screen instead shows the notice once in Japanese with a button that switches the game to Japanese; nothing is sent until the game language is Japanese.
 - Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces`, `quests` and `toasts`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
 - Bundles and quest translations are cached in the `langfill/` folder inside the game directory.
 

@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 import re
 import zipfile
 
@@ -275,7 +276,11 @@ def ingest_quests(db, path, name=None):
     source_id, new = _source(db, "quests", _sha1(data), name or "ftbquests/en_us.snbt")
     if not new:
         return None
-    table = snbt.parse_lang(data.decode("utf-8-sig"))
+    return _add_quest_table(db, source_id, snbt.parse_lang(data.decode("utf-8-sig")))
+
+
+def _add_quest_table(db, source_id, table):
+    """クエストの文の表（キー → 文か、文のリスト）を原文として入れる。返すのは原文の数。"""
     seq = 0
     for key, value in table.items():
         if isinstance(value, list):
@@ -287,3 +292,82 @@ def ingest_quests(db, path, name=None):
             seq += 1
     db.commit()
     return seq
+
+
+def _legacy_id(obj):
+    """古い形式のクエストのオブジェクトの id（16 桁の大文字の 16 進）。無ければ None。"""
+    value = obj.get("id") if isinstance(obj, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9A-Fa-f]{1,16}", value):
+        return None
+    return value.upper().rjust(16, "0")
+
+
+def legacy_quest_table(folder):
+    """FTB Quests 2001 系まで（Minecraft 1.20.1 まで）の `quests` フォルダーから、文の表を作る。
+
+    この形式は翻訳の表を持たず、文がクエストのファイルに直接入っている。キーは、新しい版（2101 系）が古い形式を
+    読み込む時に作るキーと同じ形にする（`quest.<ID>.title`・`quest.<ID>.quest_desc` など）。クライアントの MOD
+    （Forge 1.20.1 の `QuestHook`）も同じ形で引く。片方だけ変えない。
+
+    報酬テーブルの中の報酬は id が無いので、入れない。返すのは（表, 読んだファイルの中身から作った SHA-1）。
+    """
+    table, digest = {}, hashlib.sha1()
+
+    def read(*parts):
+        path = os.path.join(folder, *parts)
+        if not os.path.isfile(path):
+            return None
+        data = open(path, "rb").read()
+        digest.update("/".join(parts).encode("utf-8") + b"\0" + data + b"\0")
+        value = snbt.parse(data.decode("utf-8-sig"))
+        return value if isinstance(value, dict) else None
+
+    def text(kind, obj, name, field):
+        oid, value = _legacy_id(obj), obj.get(field)
+        if oid and isinstance(value, str) and value:
+            table[f"{kind}.{oid}.{name}"] = value
+
+    def lines(kind, obj, name, field):
+        oid, value = _legacy_id(obj), obj.get(field)
+        if oid and isinstance(value, list) and value:
+            table[f"{kind}.{oid}.{name}"] = [v if isinstance(v, str) else str(v) for v in value]
+
+    data = read("data.snbt")
+    if data and isinstance(data.get("title"), str) and data["title"]:
+        table["file.0000000000000001.title"] = data["title"]
+    groups = read("chapter_groups.snbt") or {}
+    for group in groups.get("chapter_groups") or []:
+        if isinstance(group, dict):
+            text("chapter_group", group, "title", "title")
+    chapters = os.path.join(folder, "chapters")
+    for name in sorted(os.listdir(chapters)) if os.path.isdir(chapters) else []:
+        chapter = read("chapters", name) if name.endswith(".snbt") else None
+        if not chapter:
+            continue
+        text("chapter", chapter, "title", "title")
+        lines("chapter", chapter, "chapter_subtitle", "subtitle")
+        for quest in chapter.get("quests") or []:
+            if not isinstance(quest, dict):
+                continue
+            text("quest", quest, "title", "title")
+            text("quest", quest, "quest_subtitle", "subtitle")
+            lines("quest", quest, "quest_desc", "description")
+            for kind, field in (("task", "tasks"), ("reward", "rewards")):
+                for obj in quest.get(field) or []:
+                    if isinstance(obj, dict):
+                        text(kind, obj, "title", "title")
+    tables = os.path.join(folder, "reward_tables")
+    for name in sorted(os.listdir(tables)) if os.path.isdir(tables) else []:
+        reward_table = read("reward_tables", name) if name.endswith(".snbt") else None
+        if reward_table:
+            text("reward_table", reward_table, "title", "title")
+    return table, digest.hexdigest()
+
+
+def ingest_legacy_quests(db, folder, name=None):
+    """古い形式の `quests` フォルダー（`legacy_quest_table`）を取り込む。返すのは原文の数。取り込み済みなら None。"""
+    table, sha1 = legacy_quest_table(folder)
+    source_id, new = _source(db, "quests", sha1, name or "ftbquests/legacy-quests")
+    if not new:
+        return None
+    return _add_quest_table(db, source_id, table)

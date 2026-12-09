@@ -46,6 +46,9 @@ def cmd_ingest(db, args):
     for path in args.quests or []:
         r = ingest.ingest_quests(db, path)
         print(f"{path}: " + ("取り込み済み" if r is None else f"{r} 個の原文"))
+    for folder in args.legacy_quests or []:
+        r = ingest.ingest_legacy_quests(db, folder)
+        print(f"{folder}: " + ("取り込み済み" if r is None else f"{r} 個の原文"))
     for folder in args.quest_defs or []:
         for name in sorted(os.listdir(folder)):
             if name.endswith(".snbt"):
@@ -345,6 +348,8 @@ def main():
     a = sub.add_parser("ingest", help="jar とクエストの原文を取り込む")
     a.add_argument("--jars", action="append", help="jar が入ったフォルダー")
     a.add_argument("--quests", action="append", help="FTB Quests の en_us.snbt")
+    a.add_argument("--legacy-quests", action="append",
+                   help="FTB Quests 2001 系まで（Minecraft 1.20.1 まで）の quests フォルダー。文がクエストのファイルに直接入っている形")
     a.add_argument("--quest-defs", action="append",
                    help="FTB Quests の章の定義（quests/chapters）が入ったフォルダー。クエストごとに扱う MOD を取り込む")
     sub.add_parser("stats", help="名前空間ごとの、訳が要る量")

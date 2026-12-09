@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
 import midorimoti.langfill.core.Bundle;
 import midorimoti.langfill.core.Fetcher;
@@ -28,25 +27,11 @@ import midorimoti.langfill.core.QuestCache;
 import midorimoti.langfill.core.QuestFiller;
 import midorimoti.langfill.core.RawLang;
 import midorimoti.langfill.core.Store;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.resources.language.LanguageInfo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.ModList;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
-import net.neoforged.neoforge.client.settings.KeyConflictContext;
-import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 
 /**
@@ -61,17 +46,16 @@ import org.slf4j.Logger;
  *
  * 画面は {@link StatusScreen}（状態と設定。MOD の一覧の設定ボタンか、キー割り当てで開く）と
  * {@link AboutScreen}（説明。最初の起動の時に 1 回だけ、タイトル画面の前に出す）。
+ *
+ * このクラスは、ゲームの版（NeoForge 1.21.1・Forge 1.20.1）で共有する。MOD ローダーに登録する所は {@code LangFillMod}、
+ * 版で形が違う呼び出しは {@code Platform}・{@code Config}・{@code Jars}・{@code QuestHook} と画面のクラスに分けてある
+ * （どれも版ごとに別のファイルで、同じ名前）。ここでは、両方の版で同じ形のゲームのクラスだけを使う。
  */
-@Mod(value = LangFill.MOD_ID, dist = Dist.CLIENT)
 public final class LangFill {
 	public static final String MOD_ID = "langfill";
 	static final Logger LOGGER = LogUtils.getLogger();
 	/** サーバーが訳を持っている言語。これ以外の言語では何もしない（サーバーにもつながない）。 */
 	static final Set<String> LOCALES = Set.of("ja_jp");
-	/** 画面を開くキー（既定では割り当てない） */
-	private static final KeyMapping OPEN_KEY = new KeyMapping("key.langfill.open", KeyConflictContext.IN_GAME,
-			InputConstants.UNKNOWN, "key.categories.langfill");
-	private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId();
 
 	private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
 		Thread thread = new Thread(r, "LangFill");
@@ -92,13 +76,16 @@ public final class LangFill {
 	private static boolean startToastShown;
 	private static String version = "dev";
 
-	public LangFill(IEventBus modBus, ModContainer container) {
-		container.registerConfig(ModConfig.Type.STARTUP, Config.SPEC);
-		version = container.getModInfo().getVersion().toString();
-		// 画面とキーは、設定で切ってある時も登録する（切った後に、画面から戻せるように）
-		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new StatusScreen(parent));
-		modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN_KEY));
-		NeoForge.EVENT_BUS.addListener(LangFill::onClientTick);
+	private LangFill() {
+	}
+
+	/**
+	 * 設定が読めるようになった時に、{@code LangFillMod} から 1 回呼ぶ。言語の読み込みより先に、束の用意を始めておく。
+	 *
+	 * @param modVersion この MOD の版（サーバーに名乗る User-Agent に入れる）
+	 */
+	static void init(String modVersion) {
+		version = modVersion;
 		if (!Config.enabled()) {
 			LOGGER.info("LangFill: 設定で切ってある");
 			return;
@@ -106,9 +93,9 @@ public final class LangFill {
 		session(Minecraft.getInstance().options.languageCode);
 	}
 
-	/** その言語の用意（束の読み込みと取得）。まだなら始める。対応していない言語・切ってある時は null。 */
+	/** その言語の用意（束の読み込みと取得）。まだなら始める。対応していない言語・切ってある時・設定がまだ読めない時は null。 */
 	static synchronized Session session(String locale) {
-		if (!Config.enabled() || !LOCALES.contains(locale)) {
+		if (!Config.ready() || !Config.enabled() || !LOCALES.contains(locale)) {
 			return null;
 		}
 		Session current = session;
@@ -144,11 +131,11 @@ public final class LangFill {
 			return;
 		}
 		Minecraft mc = Minecraft.getInstance();
-		mc.execute(() -> SystemToast.add(mc.getToasts(), TOAST, Component.translatable("langfill.title"), message));
+		mc.execute(() -> Platform.toast(mc, Component.translatable("langfill.title"), message, false));
 	}
 
 	private static Path noticeFile() {
-		return FMLPaths.GAMEDIR.get().resolve(MOD_ID).resolve("notice-shown");
+		return Platform.gameDir().resolve(MOD_ID).resolve("notice-shown");
 	}
 
 	/** 説明の画面を見せた、と覚える（次の起動からは出さない）。 */
@@ -163,13 +150,15 @@ public final class LangFill {
 		}
 	}
 
-	private static void onClientTick(ClientTickEvent.Post event) {
-		Minecraft mc = Minecraft.getInstance();
-		while (OPEN_KEY.consumeClick()) {
-			if (mc.screen == null) {
-				mc.setScreen(new StatusScreen(null));
-			}
+	/** 画面を開くキーが押された。 */
+	static void openScreen(Minecraft mc) {
+		if (mc.screen == null) {
+			mc.setScreen(new StatusScreen(null));
 		}
+	}
+
+	/** クライアントの tick の終わりに、{@code LangFillMod} から毎回呼ぶ。 */
+	static void tick(Minecraft mc) {
 		notice(mc);
 		if (!reloadWanted) {
 			return;
@@ -212,8 +201,7 @@ public final class LangFill {
 			}
 		} else if (supported && mc.level != null && session != null && !startToastShown) {
 			startToastShown = true;
-			mc.getToasts().addToast(SystemToast.multiline(mc, TOAST, Component.translatable("langfill.title"),
-					Component.translatable("langfill.toast.started")));
+			Platform.toast(mc, Component.translatable("langfill.title"), Component.translatable("langfill.toast.started"), true);
 		}
 	}
 
@@ -276,7 +264,7 @@ public final class LangFill {
 
 	/** 画面に出す中身を作る。ファイルを読むので、ゲームのメインのスレッドでは呼ばない。 */
 	static StatusView view(String locale) {
-		boolean ftb = ModList.get().isLoaded("ftbquests");
+		boolean ftb = Platform.modLoaded("ftbquests");
 		String server = host(Config.serverUrl());
 		Session s = session(locale);
 		if (s == null || s.store == null) {
@@ -506,7 +494,7 @@ public final class LangFill {
 		private void run() {
 			try {
 				long t0 = System.nanoTime();
-				Store store = new Store(FMLPaths.GAMEDIR.get().resolve(MOD_ID));
+				Store store = new Store(Platform.gameDir().resolve(MOD_ID));
 				Map<Path, String> installed = Jars.installed();
 				Map<Path, String> hashes = store.jarHashes(new ArrayList<>(installed.keySet()));
 				Map<String, String> names = new LinkedHashMap<>();
@@ -558,13 +546,25 @@ public final class LangFill {
 			lastResult = result;
 			LOGGER.info("LangFill: サーバー（{}）: {}", Config.serverUrl(), result);
 			if (result.fresh > 0) {
+				Map<String, ModStatus.Info> before = infos;
 				Map<String, Bundle> bundles = store.loadBundles(locale, sha1s);
-				infos = summarize(bundles);
+				Map<String, ModStatus.Info> after = summarize(bundles);
+				infos = after;
 				// 言語の読み込みがもう済んでいる時だけ、読み込み直す（まだなら、これから来る読み込みが新しい束を使う）
 				if (replace(Index.of(bundles.values()))) {
 					requestReload();
 				}
-				toast(Component.translatable("langfill.toast.mods", result.fresh));
+				// 通知は、訳の数が変わった MOD がある時だけ（訳が 0 個の束が届いただけの時は出さない）
+				int changed = 0;
+				for (Map.Entry<String, ModStatus.Info> e : after.entrySet()) {
+					ModStatus.Info old = before.get(e.getKey());
+					if (e.getValue().size() != (old == null ? 0 : old.size())) {
+						changed++;
+					}
+				}
+				if (changed > 0) {
+					toast(Component.translatable("langfill.toast.mods", changed));
+				}
 			}
 		}
 

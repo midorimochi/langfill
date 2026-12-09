@@ -1,0 +1,102 @@
+// LangFill の Forge 1.20.1 版。中身の大半は ../mod（NeoForge 1.21.1 版）と同じソースを使う:
+//   ../mod/src/core   … ゲームのクラスに触らない部分（単体テストは ../mod で動かす）と、UI の言語ファイル
+//   ../mod/src/shared … 両方の版で同じ形のゲームのクラスだけを使う部分
+// このフォルダーの src/main は、この版（Forge 1.20.1）だけの物
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev.legacyforge' version '2.0.148'
+}
+
+version = project.mod_version
+group = project.mod_group
+
+base {
+	archivesName = "langfill-forge-${project.minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+repositories {
+	mavenCentral()
+	// 開発用のクライアントで一緒に動かす MOD の置き場（下の dependencies）
+	flatDir {
+		dirs 'libs'
+	}
+}
+
+sourceSets {
+	main {
+		java {
+			srcDir '../mod/src/core/java'
+			srcDir '../mod/src/shared/java'
+		}
+		resources {
+			srcDir '../mod/src/core/resources'
+		}
+	}
+}
+
+legacyForge {
+	version = "${project.minecraft_version}-${project.forge_version}"
+
+	runs {
+		client {
+			client()
+			jvmArgument '-Xmx2G'
+			// 確かめたいキーの、当てた後の値をログに出す（例: -PlangfillDebugKeys=item.foo.bar,block.foo.baz）
+			if (project.hasProperty('langfillDebugDelayMs')) {
+				systemProperty 'langfill.debugDelayMs', project.property('langfillDebugDelayMs').toString()
+			}
+			if (project.hasProperty('langfillDebugKeys')) {
+				systemProperty 'langfill.debugKeys', project.property('langfillDebugKeys').toString()
+			}
+		}
+		configureEach {
+			jvmArgument '-Dfile.encoding=UTF-8'
+			logLevel = org.slf4j.event.Level.INFO
+		}
+	}
+
+	mods {
+		"${project.mod_id}" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+mixin {
+	add sourceSets.main, 'langfill.refmap.json'
+	config 'langfill.mixins.json'
+	config 'langfill.ftbquests.mixins.json'
+}
+
+dependencies {
+	annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+	// 開発用のクライアントで一緒に動かす MOD（libs/ に置いた配布用の jar。Git には入れない）。
+	// 配布用の jar は名前が難読化されているので、開発用の名前に直して読み込む。ビルドには使わない
+	fileTree(dir: 'libs', include: '*.jar').each { modRuntimeOnly "libs:${it.name - '.jar'}:local" }
+}
+
+jar {
+	// 配る jar（難読化し直した物）で mixin が読み込まれるのに要る
+	manifest.attributes([
+		'MixinConfigs': 'langfill.mixins.json,langfill.ftbquests.mixins.json'
+	])
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+}
+
+processResources {
+	filteringCharset = 'UTF-8'
+	def props = [
+		mod_id: project.mod_id,
+		mod_version: project.mod_version,
+		minecraft_version: project.minecraft_version
+	]
+	inputs.properties props
+	filesMatching('META-INF/mods.toml') {
+		expand props
+	}
+}

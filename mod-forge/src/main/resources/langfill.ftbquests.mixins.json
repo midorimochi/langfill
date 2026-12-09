@@ -1,0 +1,16 @@
+{
+	"required": false,
+	"minVersion": "0.8",
+	"package": "midorimoti.langfill.mixin.ftbquests",
+	"compatibilityLevel": "JAVA_17",
+	"refmap": "langfill.refmap.json",
+	"client": [
+		"ChapterButtonMixin",
+		"ClientQuestFileMixin",
+		"QuestMixin",
+		"QuestObjectBaseMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}

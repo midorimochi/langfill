@@ -1,0 +1,13 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "midorimoti.langfill.mixin",
+	"compatibilityLevel": "JAVA_17",
+	"refmap": "langfill.refmap.json",
+	"client": [
+		"ClientLanguageMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

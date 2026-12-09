@@ -49,6 +49,11 @@ final class Config {
 	private Config() {
 	}
 
+	/** 設定が読める状態か（NeoForge の STARTUP の設定は、登録した時に読み込まれる）。 */
+	static boolean ready() {
+		return SPEC.isLoaded();
+	}
+
 	static boolean enabled() {
 		try {
 			return ENABLED.get();

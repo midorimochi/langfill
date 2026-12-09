@@ -16,6 +16,22 @@ repositories {
 	mavenCentral()
 }
 
+// ほかの版（../mod-forge。Forge 1.20.1）と共有するソース:
+//   src/core   … ゲームのクラスに触らない部分（単体テストの対象）と、UI の言語ファイル
+//   src/shared … 両方の版で同じ形のゲームのクラスだけを使う部分
+// src/main は、この版（NeoForge 1.21.1）だけの物
+sourceSets {
+	main {
+		java {
+			srcDir 'src/core/java'
+			srcDir 'src/shared/java'
+		}
+		resources {
+			srcDir 'src/core/resources'
+		}
+	}
+}
+
 neoForge {
 	version = project.neo_version
 

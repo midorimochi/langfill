@@ -23,6 +23,12 @@ mod/.gradle/
 mod/build/
 mod/run/
 mod/runs/
+mod-forge/.gradle/
+mod-forge/build/
+mod-forge/run/
+mod-forge/runs/
+# 開発用のクライアントで一緒に動かす、ほかの MOD の jar（他人の著作物）
+mod-forge/libs/
 
 # 自分のサーバーに置く時のユニットとスクリプト（手元だけ）
 deploy/
