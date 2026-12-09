@@ -134,6 +134,51 @@ class FetcherTest {
 	}
 
 	@Test
+	void asksForTheRestOfAPartialBundleOnceADay() throws Exception {
+		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 0.5));
+		states.put(HAVE, "partial");
+		Fetcher.Result first = fetcher().run(List.of(HAVE));
+		assertEquals(List.of(1, 1), List.of(first.fresh, first.requested));
+		// 送るのは、束を取る時と同じ SHA-1 と言語だけ
+		assertEquals(List.of("{\"locale\":\"ja_jp\",\"jars\":[\"" + HAVE + "\"]}"), bodies);
+		assertEquals(List.of("GET /v1/bundle/ja_jp/" + HAVE + ".json", "POST /v1/request"), calls);
+		// 束の記録はそのまま（次に確かめる時、変わっていなければ 304 になる）
+		Store.Check check = store.loadState("ja_jp").get(HAVE);
+		assertEquals("partial", check.status);
+		assertNotNull(check.etag);
+		assertEquals(now, check.asked);
+
+		// 2 時間後: 束は確かめ直すが、訳は頼み直さない
+		calls.clear();
+		now += 2 * 3600;
+		Fetcher.Result later = fetcher().run(List.of(HAVE));
+		assertEquals(List.of(0, 1, 0), List.of(later.fresh, later.same, later.requested));
+		assertEquals(List.of("GET /v1/bundle/ja_jp/" + HAVE + ".json"), calls);
+		// 「更新を確認」でも、1 日たつまでは頼み直さない
+		calls.clear();
+		fetcher().run(List.of(HAVE), true);
+		assertEquals(List.of("GET /v1/bundle/ja_jp/" + HAVE + ".json"), calls);
+
+		// 1 日たつと、もう一度頼む
+		calls.clear();
+		now += 23 * 3600;
+		assertEquals(1, fetcher().run(List.of(HAVE)).requested);
+		assertEquals(List.of("GET /v1/bundle/ja_jp/" + HAVE + ".json", "POST /v1/request"), calls);
+
+		// そろった束は頼まない
+		calls.clear();
+		now += 25 * 3600;
+		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
+		assertEquals(List.of(1, 0), List.of(fetcher().run(List.of(HAVE)).fresh, 0));
+		assertEquals(List.of("GET /v1/bundle/ja_jp/" + HAVE + ".json"), calls);
+
+		// 前の版が書いた記録（頼んだ時刻が無い）も読める。頼んだことが無い扱いになる
+		java.nio.file.Files.writeString(dir.resolve("langfill").resolve("state-ja_jp.json"),
+				"{\"" + NONE + "\":{\"checked\":5,\"etag\":\"x\",\"status\":\"partial\"}}");
+		assertEquals(0, store.loadState("ja_jp").get(NONE).asked);
+	}
+
+	@Test
 	void forcedCheckAsksAboutEveryJarAndShowsUpInTheStatus() {
 		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
 		states.put(NONE, "queued");

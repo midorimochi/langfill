@@ -48,6 +48,8 @@ public final class Store {
 		public String etag;
 		/** ok・partial・queued・unavailable・failed・refused・unknown */
 		public String status;
+		/** 最後に訳を頼んだ時刻（エポックからの秒。頼んだことが無ければ 0） */
+		public long asked;
 	}
 
 	private Path bundleFile(String locale, String sha1) {

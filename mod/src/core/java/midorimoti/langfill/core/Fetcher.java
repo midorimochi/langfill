@@ -23,7 +23,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * 翻訳サーバーから束を取ってきて、手元に保存する。無い jar は訳を頼む。
+ * 翻訳サーバーから束を取ってきて、手元に保存する。無い jar と、訳が途中の jar は訳を頼む。
  *
  * サーバーに送るのは、jar の SHA-1 と言語だけ（ファイル名・パス・MOD の一覧の名前は送らない）。
  * サーバーの答えは信用しない: 大きさに上限を付け、形を確かめ、保存するファイルの名前は自分で計算した SHA-1 にする。
@@ -34,6 +34,8 @@ public final class Fetcher {
 	private static final int MAX_REQUEST_JARS = 500;
 	private static final int MAX_LOOKUP_ITEMS = 2000;
 	private static final int MAX_FAILURES = 3;
+	/** 訳が途中の束の jar を、もう一度頼むまでの時間（秒）。サーバーも、処理してから 1 日は列に入れ直さない */
+	private static final long ASK_AGAIN = 24L * 3600;
 
 	/** 確かめ直すまでの時間（秒）。状態ごと。 */
 	private static final Map<String, Long> RECHECK = Map.of(
@@ -165,6 +167,7 @@ public final class Fetcher {
 		}
 		if (result.stopped == null) {
 			request(unknown, state, result);
+			askForTheRest(sha1s, state, result);
 		}
 		if (result.stop == Stop.NONE && result.failed > 0 && result.fresh + result.same + unknown.size() == 0) {
 			result.stop = Stop.UNREACHABLE;  // 途中でやめてはいないが、サーバーからは 1 つも答えが無かった
@@ -177,37 +180,23 @@ public final class Fetcher {
 	private void request(List<String> unknown, Map<String, Store.Check> state, Result result) {
 		for (int from = 0; from < unknown.size(); from += MAX_REQUEST_JARS) {
 			List<String> part = unknown.subList(from, Math.min(from + MAX_REQUEST_JARS, unknown.size()));
-			Map<String, String> answer = Map.of();
+			Map<String, String> answer;
 			try {
-				JsonObject body = new JsonObject();
-				body.addProperty("locale", locale);
-				JsonArray jars = new JsonArray();
-				part.forEach(jars::add);
-				body.add("jars", jars);
-				HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/v1/request"))
-						.timeout(Duration.ofSeconds(20)).header("User-Agent", userAgent)
-						.header("Content-Type", "application/json")
-						.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
-				HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-				byte[] bytes = readLimited(response.body(), 1024 * 1024);
-				if (response.statusCode() == 200 && bytes != null) {
-					answer = parseStates(bytes);
-				} else {
-					log.accept("訳の依頼が通らなかった（サーバーの答えが " + response.statusCode() + "）");
-				}
+				answer = post(part);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				return;
-			} catch (IOException | RuntimeException e) {
-				log.accept("訳の依頼が通らなかった（" + e + "）");
 			}
 			for (String sha1 : part) {
-				String status = answer.getOrDefault(sha1, "unknown");
+				String status = answer == null ? "unknown" : answer.getOrDefault(sha1, "unknown");
 				// ready・partial は「束がある」という答え。次に確かめる時に取る
 				Store.Check check = state.get(sha1);
 				check.status = RECHECK.containsKey(status) ? status : "queued";
 				check.checked = now.getAsLong();
 				check.etag = null;
+				if (answer != null) {
+					check.asked = now.getAsLong();
+				}
 				if ("queued".equals(check.status) || "partial".equals(check.status)) {
 					result.requested++;
 				} else {
@@ -215,6 +204,64 @@ public final class Fetcher {
 				}
 			}
 		}
+	}
+
+	/**
+	 * 束はあるが訳が途中の jar の、残りの訳を頼む。同じ jar を頼むのは 1 日に 1 回まで。
+	 * 束の記録（状態・ETag・確かめた時刻）は変えない。訳が増えたら、次に束を確かめた時に取れる。
+	 */
+	private void askForTheRest(Collection<String> sha1s, Map<String, Store.Check> state, Result result) {
+		List<String> partial = new ArrayList<>();
+		for (String sha1 : sha1s) {
+			Store.Check check = state.get(sha1);
+			if (check != null && "partial".equals(check.status) && now.getAsLong() - check.asked >= ASK_AGAIN) {
+				partial.add(sha1);
+			}
+		}
+		for (int from = 0; from < partial.size(); from += MAX_REQUEST_JARS) {
+			List<String> part = partial.subList(from, Math.min(from + MAX_REQUEST_JARS, partial.size()));
+			Map<String, String> answer;
+			try {
+				answer = post(part);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+			if (answer == null) {
+				continue;  // 通らなかった。次に動いた時にもう一度頼む
+			}
+			for (String sha1 : part) {
+				state.get(sha1).asked = now.getAsLong();
+				String status = answer.get(sha1);
+				if ("partial".equals(status) || "queued".equals(status)) {
+					result.requested++;
+				}
+			}
+		}
+	}
+
+	/** 訳の依頼を送る。返すのは jar ごとの答え。通らなかった時は null。 */
+	private Map<String, String> post(List<String> part) throws InterruptedException {
+		try {
+			JsonObject body = new JsonObject();
+			body.addProperty("locale", locale);
+			JsonArray jars = new JsonArray();
+			part.forEach(jars::add);
+			body.add("jars", jars);
+			HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/v1/request"))
+					.timeout(Duration.ofSeconds(20)).header("User-Agent", userAgent)
+					.header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
+			HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+			byte[] bytes = readLimited(response.body(), 1024 * 1024);
+			if (response.statusCode() == 200 && bytes != null) {
+				return parseStates(bytes);
+			}
+			log.accept("訳の依頼が通らなかった（サーバーの答えが " + response.statusCode() + "）");
+		} catch (IOException | RuntimeException e) {
+			log.accept("訳の依頼が通らなかった（" + e + "）");
+		}
+		return null;
 	}
 
 	/** {@link #lookup} の結果。 */
