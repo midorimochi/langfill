@@ -56,6 +56,11 @@ public final class Fetcher {
 			.followRedirects(HttpClient.Redirect.NEVER)
 			.build();
 
+	/** 途中でやめた理由の種類。 */
+	public enum Stop {
+		NONE, UNREACHABLE, RATE_LIMITED, INTERRUPTED
+	}
+
 	/** 取りに行った結果の数え上げ。 */
 	public static final class Result {
 		public int fresh;      // 新しく取った・中身が変わった束
@@ -64,6 +69,7 @@ public final class Fetcher {
 		public int requested;  // 訳を頼んだ jar
 		public int missing;    // サーバーが持っていない（頼めない・断られたものを含む）
 		public String stopped; // 途中でやめた理由（無ければ null）
+		public Stop stop = Stop.NONE;  // 途中でやめた理由の種類（画面に出す時に使う）
 
 		@Override
 		public String toString() {
@@ -90,6 +96,13 @@ public final class Fetcher {
 	}
 
 	public Result run(Collection<String> sha1s) {
+		return run(sha1s, false);
+	}
+
+	/**
+	 * @param force 前に確かめてからの時間に関係なく、全部の jar を確かめる（画面の「更新を確認」）
+	 */
+	public Result run(Collection<String> sha1s, boolean force) {
 		Result result = new Result();
 		Map<String, Store.Check> state = store.loadState(locale);
 		state.keySet().retainAll(sha1s);  // もう入っていない jar の記録は捨てる
@@ -98,7 +111,7 @@ public final class Fetcher {
 		for (String sha1 : sha1s) {
 			Store.Check check = state.computeIfAbsent(sha1, k -> new Store.Check());
 			boolean have = store.readBundle(locale, sha1) != null;
-			if (check.status != null && now.getAsLong() - check.checked < RECHECK.getOrDefault(check.status, 600L)
+			if (!force && check.status != null && now.getAsLong() - check.checked < RECHECK.getOrDefault(check.status, 600L)
 					&& (have || !"ok".equals(check.status) && !"partial".equals(check.status))) {
 				result.skipped++;
 				continue;
@@ -129,6 +142,7 @@ public final class Fetcher {
 					unknown.add(sha1);
 				} else if (code == 429) {
 					result.stopped = "サーバーの回数の上限";
+					result.stop = Stop.RATE_LIMITED;
 					break;
 				} else {
 					throw new IOException("サーバーの答えが " + code);
@@ -137,10 +151,12 @@ public final class Fetcher {
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				result.stopped = "止められた";
+				result.stop = Stop.INTERRUPTED;
 				break;
 			} catch (IOException | RuntimeException e) {
 				if (++failures >= MAX_FAILURES) {
 					result.stopped = "サーバーにつながらない: " + e;
+					result.stop = Stop.UNREACHABLE;
 					break;
 				}
 			}

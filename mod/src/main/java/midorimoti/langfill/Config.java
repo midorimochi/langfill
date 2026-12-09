@@ -1,14 +1,18 @@
 package midorimoti.langfill;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
  * 設定（config/langfill-startup.toml）。言語の読み込みは起動の早い段階で起きるので、
- * 登録した時にすぐ読み込まれる種類（STARTUP）にしている。変えた後は、ゲームを起動し直すと効く。
+ * 登録した時にすぐ読み込まれる種類（STARTUP）にしている。
+ * ゲームの中の画面（{@code gui.StatusScreen}）からも変えられる。ファイルを書き換えた時は、ゲームを起動し直すと効く。
  */
 final class Config {
 	/** 公開の翻訳サーバーはまだ無い。既定は、このPCの中で動かした開発用のサーバー。 */
@@ -35,6 +39,10 @@ final class Config {
 					"この時は、クエストのキー（番号）と原文のハッシュもサーバーに送る（文章そのものは送らない）。",
 					"false にすると、クエストには触らず、クエストのキーとハッシュも送らない")
 			.define("quests", true);
+
+	private static final ModConfigSpec.BooleanValue TOASTS = BUILDER
+			.comment("true の時は、新しい訳が届いた時に、画面の右上に短い通知を出す")
+			.define("toasts", true);
 
 	static final ModConfigSpec SPEC = BUILDER.build();
 
@@ -65,11 +73,57 @@ final class Config {
 		}
 	}
 
+	static boolean toasts() {
+		try {
+			return TOASTS.get();
+		} catch (IllegalStateException e) {
+			return false;
+		}
+	}
+
 	static Set<String> disabledNamespaces() {
 		try {
 			return new HashSet<>(DISABLED_NAMESPACES.get());
 		} catch (IllegalStateException e) {
 			return Set.of();
+		}
+	}
+
+	// ---- 画面からの書き換え。保存できなかった時は false（その時は、値も変わっていないことがある）
+
+	static boolean setEnabled(boolean value) {
+		return write(() -> ENABLED.set(value));
+	}
+
+	static boolean setQuests(boolean value) {
+		return write(() -> QUESTS.set(value));
+	}
+
+	static boolean setToasts(boolean value) {
+		return write(() -> TOASTS.set(value));
+	}
+
+	/** その名前空間の訳を切る（disabled = true）・戻す（false）。 */
+	static boolean setNamespacesDisabled(Collection<String> namespaces, boolean disabled) {
+		return write(() -> {
+			Set<String> all = new TreeSet<>(DISABLED_NAMESPACES.get());
+			if (disabled) {
+				all.addAll(namespaces);
+			} else {
+				all.removeAll(namespaces);
+			}
+			DISABLED_NAMESPACES.set(new ArrayList<>(all));
+		});
+	}
+
+	private static boolean write(Runnable change) {
+		try {
+			change.run();
+			SPEC.save();
+			return true;
+		} catch (RuntimeException e) {
+			LangFill.LOGGER.warn("LangFill: 設定を保存できなかった（{}）", e.toString());
+			return false;
 		}
 	}
 }

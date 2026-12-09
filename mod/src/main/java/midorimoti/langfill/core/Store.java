@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -80,16 +79,21 @@ public final class Store {
 		Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
 	}
 
-	/** 入っている jar の束を全部読んで、1 つにまとめる。 */
-	public Index loadIndex(String locale, Collection<String> sha1s) {
-		List<Bundle> bundles = new ArrayList<>();
+	/** 入っている jar の束を全部読む（jar の SHA-1 → 束。束が無い jar は入らない）。 */
+	public Map<String, Bundle> loadBundles(String locale, Collection<String> sha1s) {
+		Map<String, Bundle> bundles = new LinkedHashMap<>();
 		for (String sha1 : sha1s) {
 			Bundle bundle = readBundle(locale, sha1);
 			if (bundle != null) {
-				bundles.add(bundle);
+				bundles.put(sha1, bundle);
 			}
 		}
-		return Index.of(bundles);
+		return bundles;
+	}
+
+	/** 入っている jar の束を全部読んで、1 つにまとめる。 */
+	public Index loadIndex(String locale, Collection<String> sha1s) {
+		return Index.of(loadBundles(locale, sha1s).values());
 	}
 
 	/**

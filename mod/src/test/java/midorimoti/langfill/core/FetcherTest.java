@@ -134,6 +134,59 @@ class FetcherTest {
 	}
 
 	@Test
+	void forcedCheckAsksAboutEveryJarAndShowsUpInTheStatus() {
+		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
+		states.put(NONE, "queued");
+		states.put(GONE, "unavailable");
+		fetcher().run(List.of(HAVE, NONE, GONE));
+		calls.clear();
+		// 画面の「更新を確認」: 前に確かめた直後でも、全部の jar を確かめる。変わっていない束は 304
+		Fetcher.Result forced = fetcher().run(List.of(HAVE, NONE, GONE), true);
+		assertEquals(List.of(0, 1, 0), List.of(forced.fresh, forced.same, forced.skipped));
+		assertEquals(4, calls.size());
+		assertEquals(Fetcher.Stop.NONE, forced.stop);
+
+		// 手元の束と、サーバーに確かめた記録から、画面に出す状態を作る
+		Map<String, ModStatus.Info> infos = new HashMap<>();
+		store.loadBundles("ja_jp", List.of(HAVE, NONE, GONE)).forEach((sha1, b) -> infos.put(sha1, ModStatus.Info.of(b)));
+		Map<String, String> names = new java.util.LinkedHashMap<>();
+		names.put(GONE, "Zeta");
+		names.put(NONE, "beta");
+		names.put(HAVE, "Alpha");
+		List<ModStatus.Row> rows = ModStatus.rows(names, infos, store.loadState("ja_jp"), java.util.Set.of());
+		assertEquals(List.of("Alpha", "beta", "Zeta"), rows.stream().map(ModStatus.Row::name).toList());  // 訳がある物が上
+		assertEquals(List.of(ModStatus.State.TRANSLATED, ModStatus.State.QUEUED, ModStatus.State.UNAVAILABLE),
+				rows.stream().map(ModStatus.Row::state).toList());
+		assertEquals(List.of(1, 100, List.of("demo"), false),
+				List.of(rows.get(0).translations(), rows.get(0).percent(), rows.get(0).namespaces(), rows.get(0).disabled()));
+		assertTrue(ModStatus.rows(names, infos, Map.of(), java.util.Set.of("demo")).get(0).disabled());
+		ModStatus.Summary summary = ModStatus.summary(rows);
+		assertEquals(List.of(3, 1, 1, 0), List.of(summary.total(), summary.count(ModStatus.State.TRANSLATED),
+				summary.count(ModStatus.State.UNAVAILABLE), summary.count(ModStatus.State.COMPLETE)));
+	}
+
+	@Test
+	void statusFollowsTheBundleAndTheLastAnswer() {
+		ModStatus.Info some = new ModStatus.Info(5, 0.42, List.of("a"));
+		assertEquals(ModStatus.State.PARTIAL, ModStatus.state(some, null));
+		assertEquals(ModStatus.State.TRANSLATED, ModStatus.state(new ModStatus.Info(5, 1.0, List.of("a")), null));
+		// 束はあるが訳が 0 個: そろっていれば「足りない訳なし」、途中なら待っている
+		assertEquals(ModStatus.State.COMPLETE, ModStatus.state(new ModStatus.Info(0, 1.0, List.of()), null));
+		assertEquals(ModStatus.State.QUEUED, ModStatus.state(new ModStatus.Info(0, 0.0, List.of()), null));
+		Store.Check check = new Store.Check();
+		assertEquals(ModStatus.State.UNKNOWN, ModStatus.state(null, check));
+		assertEquals(ModStatus.State.UNKNOWN, ModStatus.state(null, null));
+		for (Map.Entry<String, ModStatus.State> e : Map.of("queued", ModStatus.State.QUEUED, "partial", ModStatus.State.QUEUED,
+				"refused", ModStatus.State.REFUSED, "failed", ModStatus.State.FAILED, "unavailable", ModStatus.State.UNAVAILABLE,
+				"unknown", ModStatus.State.UNKNOWN, "???", ModStatus.State.UNKNOWN).entrySet()) {
+			check.status = e.getKey();
+			assertEquals(e.getValue(), ModStatus.state(null, check), e.getKey());
+		}
+		ModStatus.Row row = ModStatus.rows(Map.of("x", "X"), Map.of("x", some), Map.of(), java.util.Set.of()).get(0);
+		assertEquals(42, row.percent());
+	}
+
+	@Test
 	void changedBundleReplacesTheSavedOne() {
 		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
 		fetcher().run(List.of(HAVE));
@@ -158,6 +211,7 @@ class FetcherTest {
 		Fetcher.Result busy = fetcher().run(List.of(HAVE, NONE, GONE));
 		assertEquals(1, calls.size());  // 1 回で止める
 		assertNotNull(busy.stopped);
+		assertEquals(Fetcher.Stop.RATE_LIMITED, busy.stop);
 
 		calls.clear();
 		bundleStatus = 500;
@@ -168,6 +222,7 @@ class FetcherTest {
 		Fetcher.Result down = fetcher().run(many);
 		assertEquals(3, calls.size());  // 3 回続けて失敗したらやめる。依頼も出さない
 		assertNotNull(down.stopped);
+		assertEquals(Fetcher.Stop.UNREACHABLE, down.stop);
 	}
 
 	@Test

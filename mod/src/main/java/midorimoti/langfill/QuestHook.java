@@ -120,6 +120,27 @@ public final class QuestHook {
 		}
 	}
 
+	/**
+	 * 画面の「更新を確認」から呼ばれる。クエストの表がもう届いていれば（ワールドの中にいれば）、今すぐサーバーに聞き直す。
+	 * 届いていなければ何もしない（次に表が届いた時に聞く）。
+	 */
+	static void refresh() {
+		Object manager = lastManager.get();
+		Map<String, Object> tables = lastTables.get();
+		if (broken || manager == null || tables == null || !Config.quests()) {
+			return;
+		}
+		try {
+			Object file = Ftb.clientFile();
+			if (file != null && Ftb.GET_MANAGER.invoke(file) == manager) {
+				apply(manager, tables, true);
+			}
+		} catch (Throwable t) {
+			broken = true;
+			LangFill.LOGGER.error("LangFill: クエストに訳を当てられない（これ以降は何もしない）", t);
+		}
+	}
+
 	/** 訳が増えた後に、当て直して画面を作り直す。受け取った時と同じクエストのファイルがまだ生きている時だけ。 */
 	private static void reapply(Object manager) {
 		if (broken) {

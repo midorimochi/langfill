@@ -1,7 +1,10 @@
 package midorimoti.langfill;
 
+import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -10,22 +13,34 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
+import midorimoti.langfill.core.Bundle;
 import midorimoti.langfill.core.Fetcher;
 import midorimoti.langfill.core.Index;
+import midorimoti.langfill.core.ModStatus;
 import midorimoti.langfill.core.QuestCache;
 import midorimoti.langfill.core.QuestFiller;
 import midorimoti.langfill.core.Store;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 
@@ -38,6 +53,9 @@ import org.slf4j.Logger;
  * <li>ゲームが言語を読み込む時に、束の訳を言語の表に当てる（{@link LanguageHook}）。ここでは通信もディスクの書き込みもしない</li>
  * <li>裏のスレッドで、サーバーに束を確かめに行く。束が増えたら保存して、言語だけを読み込み直す</li>
  * </ol>
+ *
+ * 画面は {@link StatusScreen}（状態と設定。MOD の一覧の設定ボタンか、キー割り当てで開く）と
+ * {@link AboutScreen}（説明。最初の起動の時に 1 回だけ、タイトル画面の前に出す）。
  */
 @Mod(value = LangFill.MOD_ID, dist = Dist.CLIENT)
 public final class LangFill {
@@ -45,19 +63,29 @@ public final class LangFill {
 	static final Logger LOGGER = LogUtils.getLogger();
 	/** サーバーが訳を持っている言語。これ以外の言語では何もしない（サーバーにもつながない）。 */
 	static final Set<String> LOCALES = Set.of("ja_jp");
+	/** 画面を開くキー（既定では割り当てない） */
+	private static final KeyMapping OPEN_KEY = new KeyMapping("key.langfill.open", KeyConflictContext.IN_GAME,
+			InputConstants.UNKNOWN, "key.categories.langfill");
+	private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId();
 
 	private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
 		Thread thread = new Thread(r, "LangFill");
 		thread.setDaemon(true);
 		return thread;
 	});
+	/** 画面に出す中身が変わるたびに増える番号 */
+	private static final AtomicInteger REVISION = new AtomicInteger();
 	private static volatile Session session;
 	private static volatile boolean reloadWanted;
+	private static boolean noticeChecked;
 	private static String version = "dev";
 
 	public LangFill(IEventBus modBus, ModContainer container) {
 		container.registerConfig(ModConfig.Type.STARTUP, Config.SPEC);
 		version = container.getModInfo().getVersion().toString();
+		// 画面とキーは、設定で切ってある時も登録する（切った後に、画面から戻せるように）
+		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new StatusScreen(parent));
+		modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(OPEN_KEY));
 		NeoForge.EVENT_BUS.addListener(LangFill::onClientTick);
 		if (!Config.enabled()) {
 			LOGGER.info("LangFill: 設定で切ってある");
@@ -90,17 +118,152 @@ public final class LangFill {
 		reloadWanted = true;
 	}
 
-	private static void onClientTick(ClientTickEvent.Post event) {
-		if (!reloadWanted) {
+	static int revision() {
+		return REVISION.get();
+	}
+
+	static void changed() {
+		REVISION.incrementAndGet();
+	}
+
+	/** 画面の右上に短い通知を出す（設定で切ってあれば出さない）。どのスレッドから呼んでもよい。 */
+	static void toast(Component message) {
+		if (!Config.toasts()) {
 			return;
 		}
 		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> SystemToast.add(mc.getToasts(), TOAST, Component.translatable("langfill.title"), message));
+	}
+
+	private static Path noticeFile() {
+		return FMLPaths.GAMEDIR.get().resolve(MOD_ID).resolve("notice-shown");
+	}
+
+	/** 説明の画面を見せた、と覚える（次の起動からは出さない）。 */
+	static void noticeShown() {
+		try {
+			Files.createDirectories(noticeFile().getParent());
+			Files.writeString(noticeFile(), "1");
+		} catch (Exception e) {
+			LOGGER.warn("LangFill: 説明を見せた記録を保存できなかった（{}）", e.toString());
+		}
+	}
+
+	private static void onClientTick(ClientTickEvent.Post event) {
+		Minecraft mc = Minecraft.getInstance();
+		while (OPEN_KEY.consumeClick()) {
+			if (mc.screen == null) {
+				mc.setScreen(new StatusScreen(null));
+			}
+		}
+		// 最初の起動の時に 1 回だけ、タイトル画面の前に説明を出す（訳を当てる言語で、切っていない時だけ）
+		if (!noticeChecked && mc.getOverlay() == null && mc.screen instanceof TitleScreen) {
+			noticeChecked = true;
+			if (Config.enabled() && LOCALES.contains(mc.options.languageCode) && !Files.exists(noticeFile())) {
+				mc.setScreen(new AboutScreen(mc.screen, true));
+			}
+		}
+		if (!reloadWanted) {
+			return;
+		}
 		if (mc.getOverlay() != null) {  // リソースの読み込みの途中。終わってからにする
 			return;
 		}
 		reloadWanted = false;
 		LOGGER.info("LangFill: 言語を読み込み直す");
 		mc.getLanguageManager().onResourceManagerReload(mc.getResourceManager());
+	}
+
+	// ---------------------------------------------------------------- 画面に出す中身
+
+	enum Phase {
+		/** 設定で切ってある */
+		DISABLED,
+		/** ゲームの言語に対応していない */
+		UNSUPPORTED,
+		/** 起動の時の用意の途中 */
+		PREPARING,
+		READY
+	}
+
+	/**
+	 * 画面に出す中身（作った時点の写し。後から変わらない）。
+	 *
+	 * @param server サーバーのホスト（設定が空なら空）
+	 * @param busy サーバーに確かめている途中
+	 * @param lastContact 最後にサーバーから答えをもらった時刻（エポックからの秒。無ければ 0）
+	 * @param stop 最後に確かめた時に、途中でやめた理由
+	 * @param applied 言語の表に当てた訳の数
+	 * @param quests 手元にあるクエストの訳の数（クエストを切ってある時は -1）
+	 */
+	record StatusView(Phase phase, String locale, String server, boolean busy, long lastContact, Fetcher.Stop stop,
+			int applied, int quests, boolean questsInstalled, List<ModStatus.Row> rows, ModStatus.Summary summary) {
+	}
+
+	/** 画面に出す中身を作る。ファイルを読むので、ゲームのメインのスレッドでは呼ばない。 */
+	static StatusView view(String locale) {
+		boolean ftb = ModList.get().isLoaded("ftbquests");
+		String server = host(Config.serverUrl());
+		Session s = session(locale);
+		if (s == null || s.store == null) {
+			Phase phase = !Config.enabled() ? Phase.DISABLED : s == null ? Phase.UNSUPPORTED : Phase.PREPARING;
+			return new StatusView(phase, locale, server, s != null, 0, Fetcher.Stop.NONE, 0, -1, ftb, List.of(),
+					ModStatus.summary(List.of()));
+		}
+		Map<String, Store.Check> checks = s.store.loadState(locale);
+		long last = checks.values().stream().mapToLong(check -> check.checked).max().orElse(0);
+		List<ModStatus.Row> rows = ModStatus.rows(s.names, s.infos, checks, Config.disabledNamespaces());
+		Fetcher.Result result = s.lastResult;
+		QuestCache cache = s.quests;
+		return new StatusView(Phase.READY, locale, server, s.busy, last, result == null ? Fetcher.Stop.NONE : result.stop,
+				s.applied, Config.quests() && cache != null ? cache.size() : -1, ftb, rows, ModStatus.summary(rows));
+	}
+
+	private static String host(String url) {
+		try {
+			URI uri = URI.create(url);
+			if (uri.getHost() == null) {
+				return "";
+			}
+			return uri.getPort() < 0 ? uri.getHost() : uri.getHost() + ":" + uri.getPort();
+		} catch (RuntimeException e) {
+			return "";
+		}
+	}
+
+	/** 画面の「LangFill」の切り替え。訳は、言語を読み込み直してすぐ当てる・外す。 */
+	static void setEnabled(boolean value) {
+		if (Config.setEnabled(value)) {
+			LOGGER.info("LangFill: 画面から {} にした", value ? "有効" : "無効");
+			requestReload();
+		}
+		changed();
+	}
+
+	/** 画面の「クエストの翻訳」の切り替え。効くのは、次にクエストの表が届いた時（ワールドに入り直した時）から。 */
+	static void setQuests(boolean value) {
+		Config.setQuests(value);
+		Session s = session;
+		if (value && s != null) {
+			s.ensureQuests();
+		}
+		changed();
+	}
+
+	/** 画面の、MOD ごとの切り替え。 */
+	static void setNamespacesDisabled(List<String> namespaces, boolean disabled) {
+		if (Config.setNamespacesDisabled(namespaces, disabled)) {
+			requestReload();
+		}
+		changed();
+	}
+
+	/** 画面の「更新を確認」。前に確かめてからの時間に関係なく、全部の jar とクエストをサーバーに確かめる。 */
+	static void checkNow() {
+		Session s = session;
+		if (s != null) {
+			s.recheck();
+		}
 	}
 
 	/** 1 つの言語の分の用意。 */
@@ -117,6 +280,15 @@ public final class LangFill {
 		/** クエストの訳の手元の保存（読めるまでは null） */
 		private volatile QuestCache quests;
 		private final List<Runnable> questWaiters = new ArrayList<>();
+		// 画面に出す分
+		/** jar の SHA-1 → 画面に出す名前 */
+		private volatile Map<String, String> names = Map.of();
+		/** jar の SHA-1 → 手元の束の要る所 */
+		private volatile Map<String, ModStatus.Info> infos = Map.of();
+		private volatile Set<String> sha1s = Set.of();
+		private volatile boolean busy = true;
+		private volatile Fetcher.Result lastResult;
+		private volatile int applied;
 
 		Session(String locale) {
 			this.locale = locale;
@@ -150,6 +322,12 @@ public final class LangFill {
 			return missedLoad || used != null && used != fresh;
 		}
 
+		/** 言語の表に当てた訳の数を覚える（画面に出す）。 */
+		void applied(int count) {
+			applied = count;
+			changed();
+		}
+
 		QuestCache quests() {
 			return quests;
 		}
@@ -163,6 +341,29 @@ public final class LangFill {
 				}
 			}
 			then.run();
+		}
+
+		/** クエストの訳の手元の保存を、まだなら読む（起動の時はクエストを切ってあって、後から画面で入れた時）。 */
+		void ensureQuests() {
+			WORKER.execute(() -> {
+				Store store = this.store;
+				if (store != null && quests == null) {
+					loadQuests(store);
+				}
+			});
+		}
+
+		private void loadQuests(Store store) {
+			QuestCache loaded = QuestCache.load(store.questCacheFile(locale));
+			List<Runnable> waiters;
+			synchronized (questWaiters) {
+				quests = loaded;
+				waiters = new ArrayList<>(questWaiters);
+				questWaiters.clear();
+			}
+			LOGGER.info("LangFill: クエストの手元の訳 {} 個", loaded.size());
+			waiters.forEach(Runnable::run);
+			changed();
 		}
 
 		/**
@@ -186,13 +387,44 @@ public final class LangFill {
 						cache.save(store.questCacheFile(locale));
 						LOGGER.info("LangFill: クエスト: サーバーに {} 個聞いて、前と同じ答え {} 個、訳が変わった {} 個（手元の訳 {} 個、{} ms）",
 								asks.size(), result.unchanged, changed, cache.size(), (System.nanoTime() - t0) / 1_000_000);
+						if (changed > 0) {
+							toast(Component.translatable("langfill.toast.quests", changed));
+						}
 					}
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				} catch (Throwable t) {
 					LOGGER.warn("LangFill: クエストの訳を聞けなかった（{}）", t.toString());
 				} finally {
+					LangFill.changed();
 					done.accept(changed);
+				}
+			});
+		}
+
+		/** 画面の「更新を確認」。もう確かめている途中なら何もしない。 */
+		void recheck() {
+			synchronized (this) {
+				if (busy) {
+					return;
+				}
+				busy = true;
+			}
+			changed();
+			WORKER.execute(() -> {
+				try {
+					fetch(true);
+					// クエストは、次に表を当てる時に全部を聞き直す（前の ETag を使うので、変わっていなければ本文は返らない）
+					QuestCache cache = quests;
+					if (cache != null) {
+						cache.checked(0, cache.etags());
+						Minecraft.getInstance().execute(QuestHook::refresh);
+					}
+				} catch (Throwable t) {
+					LOGGER.error("LangFill: 更新の確認に失敗した", t);
+				} finally {
+					busy = false;
+					changed();
 				}
 			});
 		}
@@ -201,11 +433,16 @@ public final class LangFill {
 			try {
 				long t0 = System.nanoTime();
 				Store store = new Store(FMLPaths.GAMEDIR.get().resolve(MOD_ID));
+				Map<Path, String> installed = Jars.installed();
+				Map<Path, String> hashes = store.jarHashes(new ArrayList<>(installed.keySet()));
+				Map<String, String> names = new LinkedHashMap<>();
+				hashes.forEach((path, sha1) -> names.putIfAbsent(sha1, installed.get(path)));
+				this.names = names;
+				sha1s = new LinkedHashSet<>(hashes.values());
+				Map<String, Bundle> bundles = store.loadBundles(locale, sha1s);
+				infos = summarize(bundles);
+				index = Index.of(bundles.values());
 				this.store = store;
-				List<Path> jars = Jars.installed();
-				Map<Path, String> hashes = store.jarHashes(jars);
-				Set<String> sha1s = new LinkedHashSet<>(hashes.values());
-				index = store.loadIndex(locale, sha1s);
 				ready.countDown();
 				LOGGER.info("LangFill: jar {} 個、手元の訳 {} 個（{}、{} ms）", sha1s.size(), index.size(), locale,
 						(System.nanoTime() - t0) / 1_000_000);
@@ -218,38 +455,49 @@ public final class LangFill {
 							() -> System.currentTimeMillis() / 1000, message -> LOGGER.warn("LangFill: {}", message));
 				}
 				if (Config.quests()) {
-					QuestCache loaded = QuestCache.load(store.questCacheFile(locale));
-					List<Runnable> waiters;
-					synchronized (questWaiters) {
-						quests = loaded;
-						waiters = new ArrayList<>(questWaiters);
-						questWaiters.clear();
-					}
-					LOGGER.info("LangFill: クエストの手元の訳 {} 個", loaded.size());
-					waiters.forEach(Runnable::run);
+					loadQuests(store);
 				}
+				changed();
 				long delay = Long.getLong("langfill.debugDelayMs", 0L);  // 確認用: サーバーに聞くのを遅らせる
 				if (delay > 0) {
 					Thread.sleep(delay);
 				}
-				Fetcher fetcher = this.fetcher;
-				if (fetcher == null) {
-					LOGGER.info("LangFill: サーバーの URL が空なので、つながない");
-					return;
-				}
-				Fetcher.Result result = fetcher.run(sha1s);
-				LOGGER.info("LangFill: サーバー（{}）: {}", url, result);
-				if (result.fresh > 0) {
-					// 言語の読み込みがもう済んでいる時だけ、読み込み直す（まだなら、これから来る読み込みが新しい束を使う）
-					if (replace(store.loadIndex(locale, sha1s))) {
-						requestReload();
-					}
-				}
+				fetch(false);
 			} catch (Throwable t) {  // ここで失敗しても、ゲームは止めない
 				LOGGER.error("LangFill: 用意に失敗した", t);
 			} finally {
 				ready.countDown();
+				busy = false;
+				changed();
 			}
+		}
+
+		/** サーバーに束を確かめに行く（裏のスレッドで呼ぶ）。 */
+		private void fetch(boolean force) {
+			Fetcher fetcher = this.fetcher;
+			Store store = this.store;
+			if (fetcher == null || store == null) {
+				LOGGER.info("LangFill: サーバーの URL が空なので、つながない");
+				return;
+			}
+			Fetcher.Result result = fetcher.run(sha1s, force);
+			lastResult = result;
+			LOGGER.info("LangFill: サーバー（{}）: {}", Config.serverUrl(), result);
+			if (result.fresh > 0) {
+				Map<String, Bundle> bundles = store.loadBundles(locale, sha1s);
+				infos = summarize(bundles);
+				// 言語の読み込みがもう済んでいる時だけ、読み込み直す（まだなら、これから来る読み込みが新しい束を使う）
+				if (replace(Index.of(bundles.values()))) {
+					requestReload();
+				}
+				toast(Component.translatable("langfill.toast.mods", result.fresh));
+			}
+		}
+
+		private static Map<String, ModStatus.Info> summarize(Map<String, Bundle> bundles) {
+			Map<String, ModStatus.Info> out = new LinkedHashMap<>();
+			bundles.forEach((sha1, bundle) -> out.put(sha1, ModStatus.Info.of(bundle)));
+			return out;
 		}
 	}
 }

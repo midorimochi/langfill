@@ -40,6 +40,7 @@ public final class LanguageHook {
 				return;
 			}
 			if (index.isEmpty()) {
+				session.applied(0);
 				return;
 			}
 			long t0 = System.nanoTime();
@@ -66,6 +67,7 @@ public final class LanguageHook {
 				english.put(ns, values);
 			}
 			Filler.Stats stats = Filler.fill(table, english, index, skip);
+			session.applied(stats.applied);
 			LangFill.LOGGER.info("LangFill: {}（{}、{} ms、スレッド {}）", stats, locale, (System.nanoTime() - t0) / 1_000_000,
 					Thread.currentThread().getName());
 			if (!stats.changedSample.isEmpty()) {
