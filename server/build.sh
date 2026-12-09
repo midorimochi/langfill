@@ -18,7 +18,8 @@ TARGET=x86_64-unknown-linux-musl
 if [ "${1:-}" = "--tests" ]; then
   cargo zigbuild --target "$TARGET" -j 2 --tests
   echo "test binary (send it to the Linux machine and run it):"
-  ls -t "$CARGO_TARGET_DIR/$TARGET"/debug/deps/langfill_server-* | grep -v '\.d$' | head -1
+  # できる場所は cargo のバージョンで違う（debug/deps か debug/build/…/out）
+  find "$CARGO_TARGET_DIR/$TARGET/debug" -type f -name 'langfill_server-*' ! -name '*.d' ! -path '*/incremental/*' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-
 else
   cargo zigbuild --target "$TARGET" -j 2 --release
   ls -l "$CARGO_TARGET_DIR/$TARGET/release/langfill-server"

@@ -65,10 +65,7 @@ pub fn handle_bundle(cfg: &Config, db: &mut Db, locale: &str, sha1: &str, etag: 
 		// まだ無い。キャッシュさせない
 		return Ok(Reply { status: 404, body: Some("{\"error\":\"unknown_jar\"}".into()), headers: vec![("Cache-Control", "no-store".into())] });
 	};
-	let best = db.served_where(
-		&cfg.labels, locale, &cfg.whole,
-		"s.kind = 'lang' AND s.id IN (SELECT string_id FROM string_sources WHERE source_id = :source)", Some(source),
-	)?;
+	let best = db.served_of_source(&cfg.labels, locale, &cfg.whole, source)?;
 	// 名前空間・キーの順に並んでいる（BTreeMap）。Python の sort_keys と同じ順
 	let mut entries = String::from("{");
 	let mut current: Option<&str> = None;
@@ -135,61 +132,61 @@ pub fn handle_lookup(cfg: &Config, db: &mut Db, body: &Value, etag: Option<&str>
 	}
 	// 原文のハッシュが合うものだけを探す
 	let mut ids: Vec<i64> = Vec::new();
-	for part in clean.chunks(300) {
-		let condition = vec!["(s.ns = ? AND s.key = ? AND s.src_hash = ?)"; part.len()].join(" OR ");
-		let mut stmt = db.conn.prepare_cached(&format!("SELECT s.id FROM strings s WHERE {condition}"))?;
-		let values = part.iter().flat_map(|ask| [ask.ns, ask.key, ask.h]);
-		let rows = stmt.query_map(rusqlite::params_from_iter(values), |r| r.get::<_, i64>(0))?;
-		for id in rows {
-			ids.push(id?);
+	for ask in &clean {
+		if let Some(id) = db.string_id(ask.ns, ask.key, ask.h)? {
+			ids.push(id);
 		}
 	}
-	// 訳を選ぶのは 1 回にまとめる。名前空間・キーの順に並んで返る
-	let best = if ids.is_empty() {
-		Default::default()
-	} else {
-		let list = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
-		db.served_where(&cfg.labels, locale, &cfg.whole, &format!("s.id IN ({list})"), None)?
-	};
-	let mut found = String::from("[");
+	ids.sort_unstable();
+	ids.dedup();
+	// 名前空間・キーの順に並んで返る
+	let best = db.served_of_strings(&cfg.labels, locale, &cfg.whole, &ids)?;
+	let mut text = String::from("{\"found\":[");
 	for (i, ((ns, key), served)) in best.iter().enumerate() {
 		if i > 0 {
-			found.push(',');
+			text.push(',');
 		}
-		found.push_str("{\"ns\":");
-		json::push_string(&mut found, ns);
-		found.push_str(",\"key\":");
-		json::push_string(&mut found, key);
-		found.push_str(",\"h\":");
-		json::push_string(&mut found, &served.src_hash);
-		found.push_str(",\"t\":");
-		json::push_string(&mut found, &served.text);
-		found.push('}');
+		text.push_str("{\"ns\":");
+		json::push_string(&mut text, ns);
+		text.push_str(",\"key\":");
+		json::push_string(&mut text, key);
+		text.push_str(",\"h\":");
+		json::push_string(&mut text, &served.src_hash);
+		text.push_str(",\"t\":");
+		json::push_string(&mut text, &served.text);
+		text.push('}');
 	}
-	found.push(']');
-	// ETag には聞かれた中身も混ぜる（別のことを聞いて、たまたま同じ訳が返る時に 304 にしない）
-	let mut mixed = String::from("[[");
+	text.push(']');
+	// ETag は Python の `json.dumps([聞かれた一覧, 見つかった一覧])` の SHA-1。
+	// 聞かれた中身も混ぜる（別のことを聞いて、たまたま同じ訳が返る時に 304 にしない）
+	let mut hasher = Sha1::new();
+	hasher.update(b"[[");
+	let mut piece = String::new();
 	for (i, ask) in clean.iter().enumerate() {
+		piece.clear();
 		if i > 0 {
-			mixed.push(',');
+			piece.push(',');
 		}
-		mixed.push_str("{\"ns\":");
-		json::push_string(&mut mixed, ask.ns);
-		mixed.push_str(",\"key\":");
-		json::push_string(&mut mixed, ask.key);
-		mixed.push_str(",\"h\":");
-		json::push_string(&mut mixed, ask.h);
-		mixed.push('}');
+		piece.push_str("{\"ns\":");
+		json::push_string(&mut piece, ask.ns);
+		piece.push_str(",\"key\":");
+		json::push_string(&mut piece, ask.key);
+		piece.push_str(",\"h\":");
+		json::push_string(&mut piece, ask.h);
+		piece.push('}');
+		hasher.update(piece.as_bytes());
 	}
-	mixed.push_str("],");
-	mixed.push_str(&found);
-	mixed.push(']');
-	let tag = format!("\"{}\"", &sha1_hex(&mixed)[..16]);
+	hasher.update(b"],");
+	hasher.update(text["{\"found\":".len()..].as_bytes());
+	hasher.update(b"]");
+	let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+	let tag = format!("\"{}\"", &digest[..16]);
 	let headers = vec![("ETag", tag.clone()), ("Cache-Control", "no-store".to_string())];
 	if etag == Some(tag.as_str()) {
 		return Ok(Reply { status: 304, body: None, headers });
 	}
-	Ok(Reply { status: 200, body: Some(format!("{{\"found\":{found},\"asked\":{}}}", clean.len())), headers })
+	text.push_str(&format!(",\"asked\":{}}}", clean.len()));
+	Ok(Reply { status: 200, body: Some(text), headers })
 }
 
 /// 依頼を列に入れる。返す状態は jar ごとに:

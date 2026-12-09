@@ -38,7 +38,7 @@ const SERVE_WHOLE: &[&str] = &["claude-code"];
 /// 何も送ってこない接続を持ち続けない
 const IDLE: Duration = Duration::from_secs(30);
 /// DB を読むスレッドの数（1 つずつ接続を持つ）
-const DB_THREADS: usize = 3;
+const DB_THREADS: usize = 2;
 
 /// サーバーの設定。数字は引数で変えられる（名前と既定は `mctl serve` と同じ）。
 pub struct Config {

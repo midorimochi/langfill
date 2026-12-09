@@ -1,4 +1,4 @@
-//! DB（SQLite）を読む所。接続はスレッドごとに 1 つ持ち、ワーカー（`mctl work`）と同時に使える設定（WAL）で開く。
+//! DB（SQLite）を読む所。接続は DB のスレッド（2 本）ごとに 1 つ持ち、ワーカー（`mctl work`）と同時に使える設定（WAL）で開く。
 //! 表を作るのは `mctl`（`mctl/store.py`）。このサーバーは作らず、要る表が無ければ起動の時に止まる。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,12 +32,35 @@ pub struct Served {
 	order: usize,
 }
 
+/// 訳の候補（検査を通った訳 1 つ）
+struct Candidate {
+	/// `translations.id`（入った順）
+	id: i64,
+	ns: String,
+	key: String,
+	src_hash: String,
+	text: String,
+	model: Option<String>,
+}
+
+impl Candidate {
+	fn read(row: &rusqlite::Row) -> rusqlite::Result<Candidate> {
+		Ok(Candidate { id: row.get(0)?, ns: row.get(1)?, key: row.get(2)?, src_hash: row.get(3)?, text: row.get(4)?, model: row.get(5)? })
+	}
+}
+
+/// 訳の候補を読む文の頭（後ろに条件を付ける）
+const CANDIDATES: &str = "SELECT t.id, s.ns, s.key, s.src_hash, t.text, t.model FROM strings s
+            JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'";
+
 fn open(path: &str) -> rusqlite::Result<Connection> {
 	// 無いファイルは作らない（DB を作るのは mctl）
 	let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
 	conn.busy_timeout(Duration::from_secs(30))?;
 	conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
 	conn.execute_batch("PRAGMA synchronous=NORMAL")?;
+	// 接続ごとのページのキャッシュは小さくする（常駐させた時のメモリーを抑える。読んだページは OS が覚えている）
+	conn.execute_batch("PRAGMA cache_size=-512")?;
 	Ok(conn)
 }
 
@@ -112,38 +135,73 @@ impl Db {
 	///
 	/// 検査を通った訳だけを、ラベルの優先の順で選ぶ。同じ順位なら後から入った訳。
 	/// whole に入れたラベルは MOD 単位で切り替える: その MOD の訳が全部そろうまでは、その MOD に使わない。
-	/// condition は `strings s` への条件。source を渡した時は、条件の中の `:source` に入る。
-	pub fn served_where(
-		&mut self, labels: &[String], locale: &str, whole: &[String], condition: &str, source: Option<i64>,
+	/// rows は、訳の候補を入った順（`translations.id` の順）に並べたもの。
+	fn pick(
+		&mut self, labels: &[String], locale: &str, whole: &[String], rows: Vec<Candidate>,
 	) -> rusqlite::Result<BTreeMap<(String, String), Served>> {
 		let mut unfinished = HashMap::new();
 		for label in whole {
 			unfinished.insert(label.as_str(), self.unfinished(label, locale)?);
 		}
-		let sql = format!(
-			"SELECT s.ns, s.key, s.src_hash, t.text, t.model FROM strings s
-            JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'
-            WHERE {condition} AND {NEEDS_SQL} ORDER BY t.id"
-		);
-		let mut stmt = self.conn.prepare(&sql)?;
-		let mut rows = match source {
-			Some(id) => stmt.query(named_params! {":locale": locale, ":source": id})?,
-			None => stmt.query(named_params! {":locale": locale})?,
-		};
 		let mut best: BTreeMap<(String, String), Served> = BTreeMap::new();
-		while let Some(row) = rows.next()? {
-			let Some(model) = row.get::<_, Option<String>>(4)? else { continue };
+		for row in rows {
+			let Some(model) = row.model else { continue };
 			let Some(order) = labels.iter().position(|l| *l == model) else { continue };
-			let ns: String = row.get(0)?;
-			if unfinished.get(model.as_str()).is_some_and(|set| set.contains(&ns)) {
+			if unfinished.get(model.as_str()).is_some_and(|set| set.contains(&row.ns)) {
 				continue;
 			}
-			let key = (ns, row.get::<_, String>(1)?);
+			let key = (row.ns, row.key);
 			if best.get(&key).is_none_or(|cur| order <= cur.order) {
-				best.insert(key, Served { src_hash: row.get(2)?, text: row.get(3)?, order });
+				best.insert(key, Served { src_hash: row.src_hash, text: row.text, order });
 			}
 		}
 		Ok(best)
+	}
+
+	/// その jar の lang の原文に配る訳（束の中身）。
+	pub fn served_of_source(
+		&mut self, labels: &[String], locale: &str, whole: &[String], source: i64,
+	) -> rusqlite::Result<BTreeMap<(String, String), Served>> {
+		let rows = {
+			let mut stmt = self.conn.prepare_cached(&format!(
+				"{CANDIDATES}
+            WHERE s.kind = 'lang' AND s.id IN (SELECT string_id FROM string_sources WHERE source_id = :source)
+              AND {NEEDS_SQL} ORDER BY t.id"
+			))?;
+			let rows = stmt.query_map(named_params! {":locale": locale, ":source": source}, Candidate::read)?;
+			rows.collect::<rusqlite::Result<Vec<_>>>()?
+		};
+		self.pick(labels, locale, whole, rows)
+	}
+
+	/// (名前空間, キー, 原文のハッシュ) が合う原文の id。無ければ None。
+	pub fn string_id(&self, ns: &str, key: &str, src_hash: &str) -> rusqlite::Result<Option<i64>> {
+		let mut stmt = self.conn.prepare_cached("SELECT s.id FROM strings s WHERE s.ns = ? AND s.key = ? AND s.src_hash = ?")?;
+		let mut rows = stmt.query([ns, key, src_hash])?;
+		match rows.next()? {
+			Some(row) => Ok(Some(row.get(0)?)),
+			None => Ok(None),
+		}
+	}
+
+	/// その id の原文に配る訳（訳を引く答え）。
+	///
+	/// Python の版は `s.id IN (…)` の 1 つの文で読む。ここでは、小さい文を原文ごとに繰り返して、入った順に並べ直す
+	/// （選ばれる訳は同じ。大きな文を毎回作ると、常駐させた時のメモリーが増える）。
+	pub fn served_of_strings(
+		&mut self, labels: &[String], locale: &str, whole: &[String], ids: &[i64],
+	) -> rusqlite::Result<BTreeMap<(String, String), Served>> {
+		let mut rows = Vec::new();
+		{
+			let mut stmt = self.conn.prepare_cached(&format!("{CANDIDATES}\n            WHERE s.id = :id AND {NEEDS_SQL}"))?;
+			for id in ids {
+				for row in stmt.query_map(named_params! {":locale": locale, ":id": id}, Candidate::read)? {
+					rows.push(row?);
+				}
+			}
+		}
+		rows.sort_by_key(|row| row.id);
+		self.pick(labels, locale, whole, rows)
 	}
 
 	/// その SHA1 の jar を取り込んであれば、その id。

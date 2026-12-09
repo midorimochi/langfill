@@ -4,6 +4,7 @@
 
 DB はコピーを 2 つ作って使う（元の DB には書かない）。両方のサーバーをこのスクリプトが起動して、終わったら止める。
 比べるのは、状態・本文（1 バイトずつ）・ETag などのヘッダーと、終わった後の依頼の列（`requests` 表）。
+サーバーが動いている間に、ほかの接続が訳を書き換えた時に、両方の答えが同じに変わることも見る。
 違いが無ければ終了コード 0。Rust の版を入れ替える前に、動かす先のマシンで通す。
 
 違ってよい所（比べない）: Date と Server、304 の Content-Length、対応していないメソッドへの答えの本文。
@@ -208,7 +209,7 @@ def main():
         # 束がそろっている jar と途中の jar を調べて、依頼の列に行を入れる（サーバーが動く前の DB と同じ中身で）
         states = {}
         for jar in jars:
-            st, _, body = c.py.call("GET", f"/v1/bundle/ja_jp/{jar}.json")
+            st, _, body = c.rs.call("GET", f"/v1/bundle/ja_jp/{jar}.json")
             if st == 200:
                 states[jar] = json.loads(body)["complete"] >= 1.0
         ready = [j for j in jars if states.get(j)]
@@ -335,7 +336,61 @@ def main():
             only = [r for r in set(ta) ^ set(tb)][:6]
             total_diff.append(f"依頼の列が違う（Python {len(ta)} 行、Rust {len(tb)} 行）: {only}")
 
-        # ---- 2: 上限（回数の制限・新しい jar の数）と、Cloudflare の後ろに置いた時の IP の見分け
+        # ---- 2: サーバーが動いている間に、ほかの接続が訳を書き換えた時（ワーカーや訳し直しの取り込みと同じ形）
+        # Rust の版は「そろっていない名前空間」を使い回すので、書き換えの後に Python の版と同じ答えに変わることを見る
+        d = sqlite3.connect(a)
+        whole = labels[0]
+        top = d.execute("""SELECT s.ns, COUNT(*) FROM strings s JOIN translations t ON t.string_id = s.id
+                           WHERE t.model = ? AND t.status = 'ok' AND t.locale = 'ja_jp'
+                           GROUP BY s.ns ORDER BY COUNT(*) DESC LIMIT 1""", (whole,)).fetchone()
+        if top is None:
+            print(f"2 書き換え: ラベル {whole} の訳が無いので飛ばす")
+            d.close()
+        else:
+            ns = top[0]
+            asked = d.execute("""SELECT s.ns, s.key, s.src_hash FROM strings s JOIN translations t ON t.string_id = s.id
+                                 WHERE s.ns = ? AND t.model = ? AND t.status = 'ok' ORDER BY s.key LIMIT 1500""",
+                              (ns, whole)).fetchall()
+            victim = d.execute("""SELECT s.id FROM strings s JOIN translations t ON t.string_id = s.id
+                                  WHERE s.ns = ? AND t.model = ? AND t.status = 'ok' ORDER BY s.id LIMIT 1""",
+                               (ns, whole)).fetchone()[0]
+            kept = d.execute("SELECT * FROM translations WHERE string_id = ? AND model = ?", (victim, whole)).fetchall()
+            jar = d.execute("""SELECT src.sha1 FROM sources src JOIN string_sources x ON x.source_id = src.id
+                               JOIN strings s ON s.id = x.string_id JOIN translations t ON t.string_id = s.id
+                               WHERE src.kind = 'jar' AND s.ns = ? AND s.kind = 'lang' AND t.model = ? AND t.status = 'ok'
+                               LIMIT 1""", (ns, whole)).fetchone()
+            d.close()
+            c = Compare(*start(["--bundle-per-min", "1000000", "--lookup-per-min", "1000000"]))
+            body = {"locale": "ja_jp", "items": items(asked)}
+            paths = [f"/v1/bundle/ja_jp/{jar[0]}.json"] if jar else []
+
+            def write(sql, rows):
+                for path in (a, b):
+                    w = sqlite3.connect(path, timeout=30)
+                    w.executemany(sql, rows)
+                    w.commit()
+                    w.close()
+
+            def ask(when):
+                got = [lookup(f"{when}: {ns} の訳を引く", body)]
+                got += [c.call(f"{when}: {ns} の束", "GET", path) for path in paths]
+                return got
+
+            first = ask("書き換える前")
+            lookup("書き換える前: 304", body, headers={"If-None-Match": first[0][1].get("ETag") or ""})
+            # 1 つの原文から、MOD 単位で切り替えるラベルの訳を全部消す → その名前空間は「そろっていない」になる
+            write("DELETE FROM translations WHERE string_id = ? AND model = ?", [(victim, whole)])
+            second = ask("訳を消した後")
+            lookup("訳を消した後: 前の ETag", body, headers={"If-None-Match": first[0][1].get("ETag") or ""})
+            write("INSERT INTO translations VALUES (%s)" % ",".join("?" * len(kept[0])), kept)
+            third = ask("訳を戻した後")
+            if any(x[2] == y[2] for x, y in zip(first, second)):
+                c.diff.append(f"{ns} の訳を消しても、Python の版の答えが変わらない（確かめになっていない）")
+            if any(x[2] != y[2] for x, y in zip(first, third)):
+                c.diff.append(f"{ns} の訳を戻しても、Python の版の答えが元に戻らない")
+            finish(c, f"2 書き換え（{ns}、{len(asked)} 個）")
+
+        # ---- 3: 上限（回数の制限・新しい jar の数）と、Cloudflare の後ろに置いた時の IP の見分け
         c = Compare(*start(["--bundle-per-min", "3", "--lookup-per-min", "2", "--request-per-min", "3",
                             "--new-jars-per-day", "5", "--trust-cf"]))
         for n in range(5):
@@ -352,12 +407,12 @@ def main():
         request("上限の後の新しい jar", {"locale": "ja_jp", "jars": [sha(0xF200), sha(0xF000)]})
         request("依頼の回数 3", {"locale": "ja_jp", "jars": [sha(0xF300)]})
         request("依頼の回数 4（断られる）", {"locale": "ja_jp", "jars": [sha(0xF301)]})
-        finish(c, "2 上限")
+        finish(c, "3 上限")
 
-        # ---- 3: 待っている依頼の全体の上限
+        # ---- 4: 待っている依頼の全体の上限
         c = Compare(*start(["--max-queued", "1", "--request-per-min", "100"]))
         request("列がいっぱい", {"locale": "ja_jp", "jars": [sha(0xF400), sha(0xA1)] + ready[:2] + partial[:2]})
-        finish(c, "3 列の上限")
+        finish(c, "4 列の上限")
         ta, tb = table(a), table(b)
         if ta != tb:
             total_diff.append(f"上限の確認の後の依頼の列が違う: {[r for r in set(ta) ^ set(tb)][:6]}")
