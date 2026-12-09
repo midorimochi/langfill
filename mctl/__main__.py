@@ -437,7 +437,7 @@ def main():
     a.add_argument("--no-modrinth", action="store_true", help="Modrinth から jar を取らない（手元のフォルダーだけ）")
     a.add_argument("--fetch-dir", default=os.path.join(ROOT, "data", "fetch"),
                    help="取ってきた jar を一時的に置くフォルダー（取り込んだら消す）")
-    a.add_argument("--user-agent", default=None, help="Modrinth に送る User-Agent（付けなければ汎用の名前）")
+    a.add_argument("--user-agent", default=None, help="Modrinth に送る User-Agent（付けなければ LangFillBot）")
     a.add_argument("--max-jar-mb", type=float, default=128.0, help="取りに行く jar の大きさの上限（MB）")
     a.add_argument("--fetch-daily-mb", type=float, default=4096.0, help="1 日にダウンロードしてよい量（MB）")
     a.add_argument("--fetch-interval", type=float, default=0.5, help="Modrinth への要求の間隔（秒）")

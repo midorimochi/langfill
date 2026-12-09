@@ -21,8 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# 外に送る名前。プロジェクトや人が分かる情報は入れない（変える時は `mctl work --user-agent`）
-USER_AGENT = "jar-lang-fetch/0.1"
+# 配布元（Modrinth）に名乗る名前（変える時は `mctl work --user-agent`）
+USER_AGENT = "LangFillBot"
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 TEMP_RE = re.compile(r"^[0-9a-f]{40}\.(?:part|jar)$")
 MB = 1024 * 1024

@@ -449,7 +449,7 @@ class CommandTest(FetchCase):
                 cli.main()
         finally:
             sys.argv = argv
-        self.assertEqual(seen["user_agent"], fetch.USER_AGENT)  # 付けなければ汎用の名前（None を渡さない）
+        self.assertEqual(seen["user_agent"], fetch.USER_AGENT)  # 付けなければ既定の名前（None を渡さない）
         self.assertEqual((seen["max_bytes"], seen["daily_bytes"], seen["interval"]), (128 * fetch.MB, 4096 * fetch.MB, 0.5))
 
 
