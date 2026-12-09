@@ -77,7 +77,7 @@ final class StatusScreen extends Screen {
 			LangFill.checkNow();
 		}).width(w).tooltip(Tooltip.create(tip("langfill.button.check.tooltip"))).build());
 		actions.addChild(Button.builder(Component.translatable("langfill.button.about"),
-				button -> minecraft.setScreen(new AboutScreen(this, false))).width(w).build());
+				button -> minecraft.setScreen(new AboutScreen(this, AboutScreen.Mode.INFO, null))).width(w).build());
 		actions.addChild(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).width(w).build());
 		layout.visitWidgets(this::addRenderableWidget);
 		repositionElements();

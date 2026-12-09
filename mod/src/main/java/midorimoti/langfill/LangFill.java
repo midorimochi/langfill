@@ -1,5 +1,6 @@
 package midorimoti.langfill;
 
+import java.io.Reader;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -7,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -24,12 +26,15 @@ import midorimoti.langfill.core.Index;
 import midorimoti.langfill.core.ModStatus;
 import midorimoti.langfill.core.QuestCache;
 import midorimoti.langfill.core.QuestFiller;
+import midorimoti.langfill.core.RawLang;
 import midorimoti.langfill.core.Store;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.resources.language.LanguageInfo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -77,7 +82,14 @@ public final class LangFill {
 	private static final AtomicInteger REVISION = new AtomicInteger();
 	private static volatile Session session;
 	private static volatile boolean reloadWanted;
-	private static boolean noticeChecked;
+	/** 説明の画面は、もう出さなくてよい（見せた・前の起動で見せてあった） */
+	private static boolean noticeDone;
+	/** 前の起動までに、説明の画面を見せてあるか（印のファイル。最初に要る時に 1 回だけ調べる） */
+	private static Boolean noticeSeen;
+	/** この起動で、言語の切り替えを勧めるかを調べた */
+	private static boolean offerChecked;
+	/** この起動で、「動き始めた」の通知を出した */
+	private static boolean startToastShown;
 	private static String version = "dev";
 
 	public LangFill(IEventBus modBus, ModContainer container) {
@@ -141,6 +153,8 @@ public final class LangFill {
 
 	/** 説明の画面を見せた、と覚える（次の起動からは出さない）。 */
 	static void noticeShown() {
+		noticeDone = true;
+		noticeSeen = true;
 		try {
 			Files.createDirectories(noticeFile().getParent());
 			Files.writeString(noticeFile(), "1");
@@ -156,13 +170,7 @@ public final class LangFill {
 				mc.setScreen(new StatusScreen(null));
 			}
 		}
-		// 最初の起動の時に 1 回だけ、タイトル画面の前に説明を出す（訳を当てる言語で、切っていない時だけ）
-		if (!noticeChecked && mc.getOverlay() == null && mc.screen instanceof TitleScreen) {
-			noticeChecked = true;
-			if (Config.enabled() && LOCALES.contains(mc.options.languageCode) && !Files.exists(noticeFile())) {
-				mc.setScreen(new AboutScreen(mc.screen, true));
-			}
-		}
+		notice(mc);
 		if (!reloadWanted) {
 			return;
 		}
@@ -172,6 +180,72 @@ public final class LangFill {
 		reloadWanted = false;
 		LOGGER.info("LangFill: 言語を読み込み直す");
 		mc.getLanguageManager().onResourceManagerReload(mc.getResourceManager());
+	}
+
+	/**
+	 * 説明の画面を、まだ見せていなければ出す。出すのは、LangFill が動く状態（切っていない・訳を当てる言語）で、タイトル画面にいる時。
+	 * 起動した時の言語が違っても、後で日本語に切り替えてタイトル画面に戻った時に出る。
+	 * ワールドの中で切り替えた時は、画面を割り込ませずに通知だけ出して、説明は次にタイトル画面に戻った時に出す。
+	 */
+	private static void notice(Minecraft mc) {
+		if (noticeDone || !Config.enabled() || mc.getOverlay() != null) {
+			return;
+		}
+		if (noticeSeen == null) {
+			noticeSeen = Files.exists(noticeFile());
+		}
+		if (noticeSeen) {
+			noticeDone = true;
+			return;
+		}
+		boolean supported = LOCALES.contains(mc.options.languageCode);
+		if (mc.screen instanceof TitleScreen) {
+			if (supported) {
+				mc.setScreen(new AboutScreen(mc.screen, AboutScreen.Mode.FIRST_RUN, null));
+			} else if (!offerChecked) {
+				// ゲームの言語が日本語でない。PC の言語が日本語の時だけ、説明と一緒に、日本語に切り替えるかを聞く
+				offerChecked = true;
+				Map<String, String> japanese = osIsJapanese() ? japaneseTexts(mc) : null;
+				if (japanese != null && mc.getLanguageManager().getLanguage("ja_jp") != null) {
+					mc.setScreen(new AboutScreen(mc.screen, AboutScreen.Mode.OFFER, japanese));
+				}
+			}
+		} else if (supported && mc.level != null && session != null && !startToastShown) {
+			startToastShown = true;
+			mc.getToasts().addToast(SystemToast.multiline(mc, TOAST, Component.translatable("langfill.title"),
+					Component.translatable("langfill.toast.started")));
+		}
+	}
+
+	private static boolean osIsJapanese() {
+		return "ja".equals(System.getProperty("langfill.debugOsLanguage", Locale.getDefault().getLanguage()));
+	}
+
+	/** この MOD の日本語の文（キー → 文）。ゲームの言語が日本語でない時に、日本語で画面を出すために読む。 */
+	private static Map<String, String> japaneseTexts(Minecraft mc) {
+		ResourceLocation file = ResourceLocation.tryBuild(MOD_ID, "lang/ja_jp.json");
+		try (Reader reader = mc.getResourceManager().openAsReader(file)) {
+			return RawLang.parse(reader);
+		} catch (Exception e) {
+			LOGGER.warn("LangFill: 日本語の文を読めなかった（{}）", e.toString());
+			return null;
+		}
+	}
+
+	/** 画面に出す、その言語の名前（例: English (US)）。 */
+	static String languageName(String code) {
+		LanguageInfo info = Minecraft.getInstance().getLanguageManager().getLanguage(code);
+		return info == null ? code : info.name() + " (" + info.region() + ")";
+	}
+
+	/** ゲームの言語を日本語に切り替える（説明の画面の「日本語に切り替える」）。設定の言語の画面で選んだ時と同じことをする。 */
+	static void switchToJapanese() {
+		Minecraft mc = Minecraft.getInstance();
+		LOGGER.info("LangFill: ゲームの言語を {} から ja_jp に切り替える", mc.options.languageCode);
+		mc.getLanguageManager().setSelected("ja_jp");
+		mc.options.languageCode = "ja_jp";
+		mc.reloadResourcePacks();
+		mc.options.save();
 	}
 
 	// ---------------------------------------------------------------- 画面に出す中身

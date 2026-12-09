@@ -48,11 +48,15 @@
 	"langfill.button.about": "説明",
 
 	"langfill.toast.mods": "MOD %s 個の翻訳を更新しました",
+	"langfill.toast.started": "LangFill が動作を開始しました。説明は Mod 一覧の LangFill の設定から開けます。",
 	"langfill.toast.quests": "FTB Quests の翻訳を %s 件更新しました",
 
 	"langfill.about.title": "LangFill について",
 	"langfill.about.what": "LangFill は、入っている MOD で日本語がない文章と、FTB Quests のクエスト文章を、翻訳サーバーから取得した翻訳で補います。MOD の作者が用意した日本語がある場合は、そちらが優先されます。機械翻訳のため、不自然な表現や誤りが含まれることがあります。",
 	"langfill.about.sent": "翻訳サーバーに送信するのは、MOD の jar ファイルの中身から計算した SHA-1、ゲームの言語、FTB Quests のクエストのキー（番号）と原文のハッシュです。ファイル名やフォルダーのパス、クエストの文章、プレイヤー名は送信しません。",
 	"langfill.about.off": "送信を止めるには、LangFill の画面で「LangFill」をオフにします。FTB Quests だけをオフにすることもできます。LangFill の画面は、MOD 一覧で LangFill を選んで設定ボタンを押すか、キー割り当てで開けます。",
-	"langfill.about.open": "LangFill の画面を開く"
+	"langfill.about.open": "LangFill の画面を開く",
+	"langfill.about.language": "LangFill は、ゲームの言語が日本語の時だけ動作します。現在の言語は %s です。",
+	"langfill.about.switch": "日本語に切り替える",
+	"langfill.about.keep": "このまま続ける"
 }

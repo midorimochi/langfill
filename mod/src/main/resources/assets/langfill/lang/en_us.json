@@ -48,11 +48,15 @@
 	"langfill.button.about": "About",
 
 	"langfill.toast.mods": "Translations updated for %s mods",
+	"langfill.toast.started": "LangFill is now active. Open LangFill's Config in the mod list to see what it sends.",
 	"langfill.toast.quests": "%s FTB Quests translations updated",
 
 	"langfill.about.title": "About LangFill",
 	"langfill.about.what": "LangFill fills in Japanese text that installed mods are missing, and the text of FTB Quests, with translations from a translation server. Japanese text provided by a mod's author always takes priority. The translations are machine translations, so some may be unnatural or wrong.",
 	"langfill.about.sent": "It sends the server the SHA-1 of each mod jar file (a value computed from the file's contents), the game language, and the keys (IDs) of FTB Quests quests with a hash of their original text. It does not send file names, folder paths, quest text or your player name.",
 	"langfill.about.off": "To stop sending, turn \"LangFill\" off on the LangFill screen. You can also turn off FTB Quests only. Open the LangFill screen from the mod list (select LangFill, then Config) or with a key binding.",
-	"langfill.about.open": "Open the LangFill screen"
+	"langfill.about.open": "Open the LangFill screen",
+	"langfill.about.language": "LangFill only works when the game language is Japanese. The current language is %s.",
+	"langfill.about.switch": "Switch to Japanese",
+	"langfill.about.keep": "Keep this language"
 }
