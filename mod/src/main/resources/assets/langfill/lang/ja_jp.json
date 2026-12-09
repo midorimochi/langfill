@@ -3,7 +3,7 @@
 	"key.categories.langfill": "LangFill",
 	"key.langfill.open": "LangFill の画面を開く",
 
-	"langfill.status.disabled": "LangFill は OFF です。翻訳は適用されず、サーバーへの送信もありません。",
+	"langfill.status.disabled": "LangFill はオフです。翻訳は適用されず、サーバーへの送信もありません。",
 	"langfill.status.unsupported": "ゲームの言語（%s）には未対応です。LangFill が補うのは日本語だけです。",
 	"langfill.status.preparing": "読み込み中…",
 	"langfill.status.offline": "サーバーが未設定です。この PC に保存済みの翻訳だけを使います。",
@@ -13,13 +13,14 @@
 	"langfill.status.never": "サーバー %s: 未確認",
 	"langfill.status.ok": "サーバー %s: 接続済み（最終確認 %s）",
 	"langfill.status.applied": "適用中の翻訳: MOD %s 件",
-	"langfill.status.quests": "、クエスト %s 件",
-	"langfill.status.quests.off": "、クエストは OFF",
-	"langfill.status.mods": "MOD %s 個: 翻訳あり %s、翻訳待ち %s、取得不可 %s、不足なし %s",
+	"langfill.status.quests": "、FTB Quests %s 件",
+	"langfill.status.quests.off": "、FTB Quests はオフ",
+	"langfill.status.mods": "MOD %s 個: 翻訳あり %s、未翻訳 %s、取得不可 %s、不足なし %s",
 
 	"langfill.mod.translated": "翻訳 %s 件",
 	"langfill.mod.partial": "翻訳 %s 件（%s%% 完了）",
 	"langfill.mod.queued": "翻訳待ち",
+	"langfill.mod.untranslated": "未翻訳",
 	"langfill.mod.refused": "サーバー混雑",
 	"langfill.mod.unknown": "未確認",
 	"langfill.mod.failed": "サーバーエラー",
@@ -27,8 +28,9 @@
 	"langfill.mod.complete": "不足なし",
 	"langfill.mod.toggle.tooltip": "この MOD に LangFill の翻訳を使う",
 	"langfill.mod.tooltip.translated": "この MOD で不足していた文は、すべて翻訳済みです。",
-	"langfill.mod.tooltip.partial": "この MOD は一部が翻訳済みです。残りはサーバーで処理中です。",
+	"langfill.mod.tooltip.partial": "この MOD は一部が翻訳済みです。残りはまだ翻訳されていません。",
 	"langfill.mod.tooltip.queued": "この MOD は、サーバーの翻訳キューに入っています。",
+	"langfill.mod.tooltip.untranslated": "この MOD の翻訳は、サーバーにまだありません。",
 	"langfill.mod.tooltip.refused": "サーバーが上限に達していて、この MOD をまだ受け付けられません。",
 	"langfill.mod.tooltip.unknown": "この MOD は、まだサーバーに確認していません。",
 	"langfill.mod.tooltip.failed": "サーバーがこの MOD を処理できませんでした。",
@@ -36,7 +38,7 @@
 	"langfill.mod.tooltip.complete": "この MOD には、翻訳が必要な文がありません。",
 
 	"langfill.option.enabled": "LangFill",
-	"langfill.option.quests": "クエスト",
+	"langfill.option.quests": "FTB Quests",
 	"langfill.option.quests.tooltip": "FTB Quests の文を翻訳します。次にワールドに参加した時から反映されます。",
 	"langfill.option.quests.missing": "FTB Quests がインストールされていません。",
 	"langfill.option.toasts": "通知",
@@ -46,11 +48,11 @@
 	"langfill.button.about": "説明",
 
 	"langfill.toast.mods": "MOD %s 個の翻訳を更新しました",
-	"langfill.toast.quests": "クエストの翻訳を %s 件更新しました",
+	"langfill.toast.quests": "FTB Quests の翻訳を %s 件更新しました",
 
 	"langfill.about.title": "LangFill について",
 	"langfill.about.what": "LangFill は、入っている MOD で日本語がない文章と、FTB Quests のクエスト文章を、翻訳サーバーから取得した翻訳で補います。MOD の作者が用意した日本語がある場合は、そちらが優先されます。機械翻訳のため、不自然な表現や誤りが含まれることがあります。",
-	"langfill.about.sent": "翻訳サーバーに送信するのは、MOD の jar ファイルの中身から計算した SHA-1、ゲームの言語、クエストのキー（番号）と原文のハッシュです。ファイル名やフォルダーのパス、クエストの文章、プレイヤー名は送信しません。",
-	"langfill.about.off": "送信を止めるには、LangFill の画面で「LangFill」を OFF にします。クエストだけを OFF にすることもできます。LangFill の画面は、MOD 一覧で LangFill を選んで設定ボタンを押すか、キー割り当てで開けます。",
+	"langfill.about.sent": "翻訳サーバーに送信するのは、MOD の jar ファイルの中身から計算した SHA-1、ゲームの言語、FTB Quests のクエストのキー（番号）と原文のハッシュです。ファイル名やフォルダーのパス、クエストの文章、プレイヤー名は送信しません。",
+	"langfill.about.off": "送信を止めるには、LangFill の画面で「LangFill」をオフにします。FTB Quests だけをオフにすることもできます。LangFill の画面は、MOD 一覧で LangFill を選んで設定ボタンを押すか、キー割り当てで開けます。",
 	"langfill.about.open": "LangFill の画面を開く"
 }

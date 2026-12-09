@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 
 import midorimoti.langfill.core.Fetcher;
 import midorimoti.langfill.core.ModStatus;
+import midorimoti.langfill.core.Wrap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -69,12 +70,12 @@ final class StatusScreen extends Screen {
 				.create(0, 0, w, 20, Component.translatable("langfill.option.quests"), (button, value) -> LangFill.setQuests(value)));
 		toastsButton = toggles.addChild(CycleButton.onOffBuilder(Config.toasts())
 				.create(0, 0, w, 20, Component.translatable("langfill.option.toasts"), (button, value) -> Config.setToasts(value)));
-		toastsButton.setTooltip(Tooltip.create(Component.translatable("langfill.option.toasts.tooltip")));
+		toastsButton.setTooltip(Tooltip.create(tip("langfill.option.toasts.tooltip")));
 		LinearLayout actions = rows.addChild(LinearLayout.horizontal().spacing(4));
 		checkButton = actions.addChild(Button.builder(Component.translatable("langfill.button.check"), button -> {
 			button.active = false;
 			LangFill.checkNow();
-		}).width(w).tooltip(Tooltip.create(Component.translatable("langfill.button.check.tooltip"))).build());
+		}).width(w).tooltip(Tooltip.create(tip("langfill.button.check.tooltip"))).build());
 		actions.addChild(Button.builder(Component.translatable("langfill.button.about"),
 				button -> minecraft.setScreen(new AboutScreen(this, false))).width(w).build());
 		actions.addChild(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).width(w).build());
@@ -129,8 +130,8 @@ final class StatusScreen extends Screen {
 		enabledButton.setValue(Config.enabled());
 		questsButton.setValue(Config.quests());
 		questsButton.active = fresh.questsInstalled();
-		questsButton.setTooltip(Tooltip.create(Component.translatable(
-				fresh.questsInstalled() ? "langfill.option.quests.tooltip" : "langfill.option.quests.missing")));
+		questsButton.setTooltip(Tooltip.create(
+				tip(fresh.questsInstalled() ? "langfill.option.quests.tooltip" : "langfill.option.quests.missing")));
 		toastsButton.setValue(Config.toasts());
 	}
 
@@ -171,7 +172,8 @@ final class StatusScreen extends Screen {
 				ModStatus.Summary s = v.summary();
 				lines.add(Component.translatable("langfill.status.mods", number(s.total()),
 						number(s.count(ModStatus.State.TRANSLATED) + s.count(ModStatus.State.PARTIAL)),
-						number(s.count(ModStatus.State.QUEUED) + s.count(ModStatus.State.REFUSED) + s.count(ModStatus.State.UNKNOWN)),
+						number(s.count(ModStatus.State.QUEUED) + s.count(ModStatus.State.UNTRANSLATED)
+								+ s.count(ModStatus.State.REFUSED) + s.count(ModStatus.State.UNKNOWN)),
 						number(s.count(ModStatus.State.UNAVAILABLE) + s.count(ModStatus.State.FAILED)),
 						number(s.count(ModStatus.State.COMPLETE))).withStyle(ChatFormatting.GRAY));
 			}
@@ -199,6 +201,14 @@ final class StatusScreen extends Screen {
 				.withStyle(ChatFormatting.GREEN);
 	}
 
+	/**
+	 * ツールチップの文。ここで折り返してから渡す（ゲームの折り返しは空白で切るので、日本語の中に英語の単語があると行が崩れる）。
+	 * 幅はゲームのツールチップと同じ 170。
+	 */
+	private Component tip(String key) {
+		return Component.literal(String.join("\n", Wrap.wrap(Component.translatable(key).getString(), 170, font::width)));
+	}
+
 	private static String number(int value) {
 		return String.format(Locale.ROOT, "%,d", value);
 	}
@@ -208,6 +218,7 @@ final class StatusScreen extends Screen {
 			case TRANSLATED -> Component.translatable("langfill.mod.translated", number(row.translations())).withStyle(ChatFormatting.GREEN);
 			case PARTIAL -> Component.translatable("langfill.mod.partial", number(row.translations()), row.percent()).withStyle(ChatFormatting.GREEN);
 			case QUEUED -> Component.translatable("langfill.mod.queued").withStyle(ChatFormatting.YELLOW);
+			case UNTRANSLATED -> Component.translatable("langfill.mod.untranslated").withStyle(ChatFormatting.YELLOW);
 			case REFUSED -> Component.translatable("langfill.mod.refused").withStyle(ChatFormatting.YELLOW);
 			case UNKNOWN -> Component.translatable("langfill.mod.unknown").withStyle(ChatFormatting.GRAY);
 			case FAILED -> Component.translatable("langfill.mod.failed").withStyle(ChatFormatting.RED);
@@ -243,14 +254,17 @@ final class StatusScreen extends Screen {
 	private final class ModRow extends ContainerObjectSelectionList.Entry<ModRow> {
 		private final ModStatus.Row row;
 		private final Component state;
+		private final Component hint;
 		private final CycleButton<Boolean> toggle;
 
 		ModRow(ModStatus.Row row) {
 			this.row = row;
 			this.state = stateText(row);
+			this.hint = tip("langfill.mod.tooltip." + row.state().name().toLowerCase(Locale.ROOT));
+			Component toggleHint = tip("langfill.mod.toggle.tooltip");
 			// 訳がある MOD だけ、その MOD の訳を使うかを切り替えられる
 			this.toggle = row.translations() == 0 ? null : CycleButton.onOffBuilder(!row.disabled()).displayOnlyValue()
-					.withTooltip(value -> Tooltip.create(Component.translatable("langfill.mod.toggle.tooltip")))
+					.withTooltip(value -> Tooltip.create(toggleHint))
 					.create(0, 0, 36, 18, Component.literal(row.name()),
 							(button, value) -> LangFill.setNamespacesDisabled(row.namespaces(), !value));
 		}
@@ -266,7 +280,9 @@ final class StatusScreen extends Screen {
 				right -= 42;
 			}
 			int stateWidth = font.width(state);
-			graphics.drawString(font, state, right - stateWidth, top + 5, 0xFFFFFF);
+			// 訳を切ってある MOD は、状態も灰色にする
+			graphics.drawString(font, row.disabled() ? state.copy().withStyle(ChatFormatting.DARK_GRAY) : state,
+					right - stateWidth, top + 5, 0xFFFFFF);
 			int room = right - stateWidth - 8 - left;
 			String name = row.name();
 			if (font.width(name) > room) {
@@ -274,7 +290,7 @@ final class StatusScreen extends Screen {
 			}
 			graphics.drawString(font, name, left + 2, top + 5, row.disabled() ? 0x808080 : 0xFFFFFF);
 			if (hovered && (toggle == null || mouseX < right)) {
-				setTooltipForNextRenderPass(Component.translatable("langfill.mod.tooltip." + row.state().name().toLowerCase(Locale.ROOT)));
+				setTooltipForNextRenderPass(hint);
 			}
 		}
 

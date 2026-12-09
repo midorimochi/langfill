@@ -170,9 +170,9 @@ class FetcherTest {
 		ModStatus.Info some = new ModStatus.Info(5, 0.42, List.of("a"));
 		assertEquals(ModStatus.State.PARTIAL, ModStatus.state(some, null));
 		assertEquals(ModStatus.State.TRANSLATED, ModStatus.state(new ModStatus.Info(5, 1.0, List.of("a")), null));
-		// 束はあるが訳が 0 個: そろっていれば「足りない訳なし」、途中なら待っている
+		// 束はあるが訳が 0 個: そろっていれば「足りない訳なし」、途中なら「まだ訳が無い」（列に入っているとは言わない）
 		assertEquals(ModStatus.State.COMPLETE, ModStatus.state(new ModStatus.Info(0, 1.0, List.of()), null));
-		assertEquals(ModStatus.State.QUEUED, ModStatus.state(new ModStatus.Info(0, 0.0, List.of()), null));
+		assertEquals(ModStatus.State.UNTRANSLATED, ModStatus.state(new ModStatus.Info(0, 0.0, List.of()), null));
 		Store.Check check = new Store.Check();
 		assertEquals(ModStatus.State.UNKNOWN, ModStatus.state(null, check));
 		assertEquals(ModStatus.State.UNKNOWN, ModStatus.state(null, null));
@@ -223,6 +223,28 @@ class FetcherTest {
 		assertEquals(3, calls.size());  // 3 回続けて失敗したらやめる。依頼も出さない
 		assertNotNull(down.stopped);
 		assertEquals(Fetcher.Stop.UNREACHABLE, down.stop);
+
+		// jar が少なくて 3 回に届かない時も、1 つも答えが無ければ「つながらない」と分かる
+		Fetcher.Result few = fetcher().run(List.of(HAVE, NONE), true);
+		assertNull(few.stopped);
+		assertEquals(List.of(2, Fetcher.Stop.UNREACHABLE), List.of(few.failed, few.stop));
+		// 1 つでも答えがあれば、つながっている
+		bundleStatus = 0;
+		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
+		assertEquals(Fetcher.Stop.NONE, fetcher().run(List.of(HAVE, NONE), true).stop);
+	}
+
+	@Test
+	void wrapsJapaneseWithEnglishWordsInIt() {
+		java.util.function.ToIntFunction<String> width = String::length;  // 1 文字 = 幅 1
+		// 英語の単語の途中では切らない。それ以外は文字の間で切る。行の頭に句読点・閉じかっこを置かない
+		assertEquals(List.of("LangFill は、", "入っている MOD で", "日本語がない文章を補い", "ます。"),
+				Wrap.wrap("LangFill は、入っている MOD で日本語がない文章を補います。", 11, width));
+		assertEquals(List.of("「LangFill」", "をオフにします。"), Wrap.wrap("「LangFill」をオフにします。", 10, width));
+		// 英語だけの文は、空白で切る。行の頭と終わりの空白は捨てる
+		assertEquals(List.of("It sends", "the SHA-1", "of each", "jar."), Wrap.wrap("It sends the SHA-1 of each jar.", 9, width));
+		// 幅より長い単語は、その行にそのまま置く。改行はそのまま
+		assertEquals(List.of("a", "supercalifragilistic", "b", "", "c"), Wrap.wrap("a supercalifragilistic b\n\nc", 5, width));
 	}
 
 	@Test

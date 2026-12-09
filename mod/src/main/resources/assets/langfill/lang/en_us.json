@@ -13,13 +13,14 @@
 	"langfill.status.never": "Server %s: not checked yet",
 	"langfill.status.ok": "Server %s: connected (last checked %s)",
 	"langfill.status.applied": "Translations in use: %s mod strings",
-	"langfill.status.quests": ", %s quest strings",
-	"langfill.status.quests.off": ", quests off",
-	"langfill.status.mods": "%s mods: %s translated, %s waiting, %s not available, %s need nothing",
+	"langfill.status.quests": ", %s FTB Quests strings",
+	"langfill.status.quests.off": ", FTB Quests off",
+	"langfill.status.mods": "%s mods: %s translated, %s not yet, %s not available, %s need nothing",
 
 	"langfill.mod.translated": "%s translated",
 	"langfill.mod.partial": "%s translated (%s%% done)",
 	"langfill.mod.queued": "Waiting for translation",
+	"langfill.mod.untranslated": "Not translated yet",
 	"langfill.mod.refused": "Server busy",
 	"langfill.mod.unknown": "Not checked yet",
 	"langfill.mod.failed": "Server error",
@@ -27,8 +28,9 @@
 	"langfill.mod.complete": "Nothing missing",
 	"langfill.mod.toggle.tooltip": "Use LangFill's translations for this mod",
 	"langfill.mod.tooltip.translated": "The server has translated every string this mod was missing.",
-	"langfill.mod.tooltip.partial": "The server has translated part of this mod. The rest is still in progress.",
+	"langfill.mod.tooltip.partial": "The server has translated part of this mod. The rest is not translated yet.",
 	"langfill.mod.tooltip.queued": "This mod is in the server's translation queue.",
+	"langfill.mod.tooltip.untranslated": "The server has no translations for this mod yet.",
 	"langfill.mod.tooltip.refused": "The server has reached its limit and could not take this mod yet.",
 	"langfill.mod.tooltip.unknown": "This mod has not been checked with the server yet.",
 	"langfill.mod.tooltip.failed": "The server could not process this mod.",
@@ -36,7 +38,7 @@
 	"langfill.mod.tooltip.complete": "This mod has no strings that need translating.",
 
 	"langfill.option.enabled": "LangFill",
-	"langfill.option.quests": "Quests",
+	"langfill.option.quests": "FTB Quests",
 	"langfill.option.quests.tooltip": "Translate FTB Quests text. Takes effect the next time you join a world.",
 	"langfill.option.quests.missing": "FTB Quests is not installed.",
 	"langfill.option.toasts": "Notifications",
@@ -46,11 +48,11 @@
 	"langfill.button.about": "About",
 
 	"langfill.toast.mods": "Translations updated for %s mods",
-	"langfill.toast.quests": "%s quest translations updated",
+	"langfill.toast.quests": "%s FTB Quests translations updated",
 
 	"langfill.about.title": "About LangFill",
 	"langfill.about.what": "LangFill fills in Japanese text that installed mods are missing, and the text of FTB Quests, with translations from a translation server. Japanese text provided by a mod's author always takes priority. The translations are machine translations, so some may be unnatural or wrong.",
-	"langfill.about.sent": "It sends the server the SHA-1 of each mod jar file (a value computed from the file's contents), the game language, and the keys (IDs) of quests with a hash of their original text. It does not send file names, folder paths, quest text or your player name.",
-	"langfill.about.off": "To stop sending, turn \"LangFill\" off on the LangFill screen. You can also turn off quests only. Open the LangFill screen from the mod list (select LangFill, then Config) or with a key binding.",
+	"langfill.about.sent": "It sends the server the SHA-1 of each mod jar file (a value computed from the file's contents), the game language, and the keys (IDs) of FTB Quests quests with a hash of their original text. It does not send file names, folder paths, quest text or your player name.",
+	"langfill.about.off": "To stop sending, turn \"LangFill\" off on the LangFill screen. You can also turn off FTB Quests only. Open the LangFill screen from the mod list (select LangFill, then Config) or with a key binding.",
 	"langfill.about.open": "Open the LangFill screen"
 }

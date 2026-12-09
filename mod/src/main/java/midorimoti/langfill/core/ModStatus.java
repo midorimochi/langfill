@@ -21,8 +21,10 @@ public final class ModStatus {
 		TRANSLATED,
 		/** 訳があるが、サーバーの側でまだ途中 */
 		PARTIAL,
-		/** サーバーが訳している途中か、順番を待っている（訳はまだ無い） */
+		/** サーバーが訳す順番の列に入れた、と答えた（訳はまだ無い） */
 		QUEUED,
+		/** サーバーはこの jar を知っているが、訳がまだ 1 つも無い（列に入っているかは分からない） */
+		UNTRANSLATED,
 		/** サーバーの上限で、今は頼めなかった */
 		REFUSED,
 		/** まだサーバーに確かめていない・確かめられなかった */
@@ -65,7 +67,7 @@ public final class ModStatus {
 			if (info.size() > 0) {
 				return info.complete() >= 1.0 ? State.TRANSLATED : State.PARTIAL;
 			}
-			return info.complete() >= 1.0 ? State.COMPLETE : State.QUEUED;
+			return info.complete() >= 1.0 ? State.COMPLETE : State.UNTRANSLATED;
 		}
 		String status = check == null ? null : check.status;
 		if (status == null) {

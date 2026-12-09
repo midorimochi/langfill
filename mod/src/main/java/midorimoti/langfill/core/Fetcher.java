@@ -68,6 +68,7 @@ public final class Fetcher {
 		public int skipped;    // まだ確かめ直す時刻でない jar
 		public int requested;  // 訳を頼んだ jar
 		public int missing;    // サーバーが持っていない（頼めない・断られたものを含む）
+		public int failed;     // 確かめられなかった jar（つながらない・答えが読めない）
 		public String stopped; // 途中でやめた理由（無ければ null）
 		public Stop stop = Stop.NONE;  // 途中でやめた理由の種類（画面に出す時に使う）
 
@@ -154,6 +155,7 @@ public final class Fetcher {
 				result.stop = Stop.INTERRUPTED;
 				break;
 			} catch (IOException | RuntimeException e) {
+				result.failed++;
 				if (++failures >= MAX_FAILURES) {
 					result.stopped = "サーバーにつながらない: " + e;
 					result.stop = Stop.UNREACHABLE;
@@ -163,6 +165,9 @@ public final class Fetcher {
 		}
 		if (result.stopped == null) {
 			request(unknown, state, result);
+		}
+		if (result.stop == Stop.NONE && result.failed > 0 && result.fresh + result.same + unknown.size() == 0) {
+			result.stop = Stop.UNREACHABLE;  // 途中でやめてはいないが、サーバーからは 1 つも答えが無かった
 		}
 		store.saveState(locale, state);
 		return result;

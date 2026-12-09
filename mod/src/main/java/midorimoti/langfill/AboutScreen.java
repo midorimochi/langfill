@@ -1,5 +1,9 @@
 package midorimoti.langfill;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import midorimoti.langfill.core.Wrap;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.MultiLineTextWidget;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
@@ -29,10 +33,7 @@ final class AboutScreen extends Screen {
 	@Override
 	protected void init() {
 		layout.addTitleHeader(title, font);
-		Component text = Component.translatable("langfill.about.what").append("\n\n")
-				.append(Component.translatable("langfill.about.sent")).append("\n\n")
-				.append(Component.translatable("langfill.about.off"));
-		body = layout.addToContents(new MultiLineTextWidget(text, font).setMaxWidth(Math.min(380, width - 40)));
+		body = layout.addToContents(new MultiLineTextWidget(text(), font).setMaxWidth(width));
 		LinearLayout buttons = layout.addToFooter(LinearLayout.horizontal().spacing(8));
 		if (firstRun) {
 			buttons.addChild(Button.builder(Component.translatable("langfill.about.open"), button -> {
@@ -50,9 +51,23 @@ final class AboutScreen extends Screen {
 	@Override
 	protected void repositionElements() {
 		if (body != null) {
-			body.setMaxWidth(Math.min(380, width - 40));
+			body.setMessage(text());
+			body.setMaxWidth(width);
 		}
 		layout.arrangeElements();
+	}
+
+	/** 説明の文。今の画面の幅に合わせて、ここで折り返す（ゲームの折り返しは、日本語の中の英語の単語の所で行の右が大きく空く）。 */
+	private Component text() {
+		int max = Math.min(380, width - 40);
+		List<String> lines = new ArrayList<>();
+		for (String key : List.of("langfill.about.what", "langfill.about.sent", "langfill.about.off")) {
+			if (!lines.isEmpty()) {
+				lines.add("");
+			}
+			lines.addAll(Wrap.wrap(Component.translatable(key).getString(), max, font::width));
+		}
+		return Component.literal(String.join("\n", lines));
 	}
 
 	@Override
