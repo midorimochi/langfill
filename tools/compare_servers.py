@@ -167,6 +167,10 @@ def main():
     work = tempfile.mkdtemp(prefix="langfill-compare-")
     a, b = os.path.join(work, "python.sqlite"), os.path.join(work, "rust.sqlite")
     snapshot(args.db, a)
+    # 表やインデックスを今の形にしてから比べる（本番でも、DB は mctl が先に開く。Rust の版は作らない）
+    sys.path.insert(0, ROOT)
+    from mctl.store import connect
+    connect(a).close()
     shutil.copyfile(a, b)
     db = sqlite3.connect(a)
     labels = ["claude-code", "claude-haiku-5-5", "tr→nano→mini", "sarashina3.2-mini-thinking", "nano→mini"]
@@ -337,28 +341,31 @@ def main():
             total_diff.append(f"依頼の列が違う（Python {len(ta)} 行、Rust {len(tb)} 行）: {only}")
 
         # ---- 2: サーバーが動いている間に、ほかの接続が訳を書き換えた時（ワーカーや訳し直しの取り込みと同じ形）
-        # Rust の版は「そろっていない名前空間」を使い回すので、書き換えの後に Python の版と同じ答えに変わることを見る
+        # Rust の版は「そろっていない所」を使い回すので、書き換えの後に Python の版と同じ答えに変わることを見る。
+        # MOD 単位で切り替える単位は、取り込み元（jar）ごとの名前空間。1 つの jar の 1 つの名前空間の中で確かめる
+        # （その jar にしか入っていない原文だけを使う。ほかの jar にも入っている原文は、そちらでそろっていれば配られ続ける）
         d = sqlite3.connect(a)
         whole = labels[0]
-        top = d.execute("""SELECT s.ns, COUNT(*) FROM strings s JOIN translations t ON t.string_id = s.id
-                           WHERE t.model = ? AND t.status = 'ok' AND t.locale = 'ja_jp'
-                           GROUP BY s.ns ORDER BY COUNT(*) DESC LIMIT 1""", (whole,)).fetchone()
+        alone = "(SELECT COUNT(*) FROM string_sources y WHERE y.string_id = s.id) = 1"
+        top = d.execute(f"""SELECT x.source_id, s.ns, src.sha1, COUNT(*) FROM strings s
+                            JOIN string_sources x ON x.string_id = s.id JOIN sources src ON src.id = x.source_id
+                            JOIN translations t ON t.string_id = s.id
+                            WHERE src.kind = 'jar' AND s.kind = 'lang' AND t.model = ? AND t.status = 'ok'
+                              AND t.locale = 'ja_jp' AND {alone}
+                            GROUP BY x.source_id, s.ns ORDER BY COUNT(*) DESC LIMIT 1""", (whole,)).fetchone()
         if top is None:
             print(f"2 書き換え: ラベル {whole} の訳が無いので飛ばす")
             d.close()
         else:
-            ns = top[0]
-            asked = d.execute("""SELECT s.ns, s.key, s.src_hash FROM strings s JOIN translations t ON t.string_id = s.id
-                                 WHERE s.ns = ? AND t.model = ? AND t.status = 'ok' ORDER BY s.key LIMIT 1500""",
-                              (ns, whole)).fetchall()
-            victim = d.execute("""SELECT s.id FROM strings s JOIN translations t ON t.string_id = s.id
-                                  WHERE s.ns = ? AND t.model = ? AND t.status = 'ok' ORDER BY s.id LIMIT 1""",
-                               (ns, whole)).fetchone()[0]
+            source, ns, jar = top[0], top[1], (top[2],)
+            rows = d.execute(f"""SELECT s.id, s.ns, s.key, s.src_hash FROM strings s
+                                 JOIN string_sources x ON x.string_id = s.id AND x.source_id = ?
+                                 JOIN translations t ON t.string_id = s.id
+                                 WHERE s.ns = ? AND s.kind = 'lang' AND t.model = ? AND t.status = 'ok' AND {alone}
+                                 GROUP BY s.id ORDER BY s.key LIMIT 1500""", (source, ns, whole)).fetchall()
+            asked = [r[1:] for r in rows]
+            victim = min(r[0] for r in rows)
             kept = d.execute("SELECT * FROM translations WHERE string_id = ? AND model = ?", (victim, whole)).fetchall()
-            jar = d.execute("""SELECT src.sha1 FROM sources src JOIN string_sources x ON x.source_id = src.id
-                               JOIN strings s ON s.id = x.string_id JOIN translations t ON t.string_id = s.id
-                               WHERE src.kind = 'jar' AND s.ns = ? AND s.kind = 'lang' AND t.model = ? AND t.status = 'ok'
-                               LIMIT 1""", (ns, whole)).fetchone()
             d.close()
             c = Compare(*start(["--bundle-per-min", "1000000", "--lookup-per-min", "1000000"]))
             body = {"locale": "ja_jp", "items": items(asked)}
@@ -378,7 +385,7 @@ def main():
 
             first = ask("書き換える前")
             lookup("書き換える前: 304", body, headers={"If-None-Match": first[0][1].get("ETag") or ""})
-            # 1 つの原文から、MOD 単位で切り替えるラベルの訳を全部消す → その名前空間は「そろっていない」になる
+            # 1 つの原文から、MOD 単位で切り替えるラベルの訳を全部消す → その jar のその名前空間は「そろっていない」になる
             write("DELETE FROM translations WHERE string_id = ? AND model = ?", [(victim, whole)])
             second = ask("訳を消した後")
             lookup("訳を消した後: 前の ETag", body, headers={"If-None-Match": first[0][1].get("ETag") or ""})

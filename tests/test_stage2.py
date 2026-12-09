@@ -64,6 +64,39 @@ class BundleTest(Stage2Case):
         self.assertEqual(b2["entries"]["demo"]["item.demo.gear"]["t"], "鉄のギア")
         self.assertNotEqual(b["version"], b2["version"])
 
+    def test_whole_label_is_switched_per_jar_not_per_namespace(self):
+        """MOD 単位で切り替えるラベルの単位は、jar ごとの名前空間。
+        同じ名前空間の別の jar（MOD の新しいバージョン）を取り込んでも、前の jar でそろえた訳は配り続ける。"""
+        labels, whole = ["claude", "sara"], ["claude"]
+        ingest.ingest_jar(self.db, self.jar)
+        add_translation(self.db, "item.demo.gear", "鉄の歯車", "claude")
+        add_translation(self.db, "tooltip.demo.gear", "%s 回まわる", "claude")
+        # まだそろっていない間は使わない
+        self.assertEqual(bundle.build(self.db, self.sha1, labels, whole=whole)["entries"], {})
+        add_translation(self.db, "gui.demo.unit", "RF/t", "claude", status="same")
+        first = bundle.build(self.db, self.sha1, labels, whole=whole)
+        self.assertEqual(sorted(first["entries"]["demo"]), ["item.demo.gear", "tooltip.demo.gear"])
+        # 新しいバージョン: 原文が 2 つ増えた
+        jar2, sha2 = make_jar(self.jars, "demo-2.jar", {**LANG, "item.demo.cog": "Steel Cog", "item.demo.axle": "Axle"})
+        ingest.ingest_jar(self.db, jar2)
+        add_translation(self.db, "item.demo.cog", "鋼の歯車", "claude")
+        add_translation(self.db, "item.demo.cog", "スチールコグ", "sara")
+        # 前の jar の束は変わらない
+        self.assertEqual(bundle.build(self.db, self.sha1, labels, whole=whole), first)
+        # 新しい jar の束: 前の jar にもある原文は前の jar でそろっているので使う。
+        # 新しい jar にしか無い原文は、新しい jar がそろうまで使わない（ほかのラベルの訳を配る）
+        second = bundle.build(self.db, sha2, labels, whole=whole)["entries"]["demo"]
+        self.assertEqual({k: v["t"] for k, v in second.items()},
+                         {"item.demo.gear": "鉄の歯車", "tooltip.demo.gear": "%s 回まわる", "item.demo.cog": "スチールコグ"})
+        ask = [{"ns": "demo", "key": key, "h": source_hash(text)}
+               for key, text in (("item.demo.gear", "Iron Gear"), ("item.demo.cog", "Steel Cog"))]
+        self.assertEqual({f["key"]: f["t"] for f in bundle.lookup(self.db, ask, labels, whole=whole)},
+                         {"item.demo.gear": "鉄の歯車", "item.demo.cog": "スチールコグ"})
+        # 新しい jar もそろった
+        add_translation(self.db, "item.demo.axle", "車軸", "claude")
+        second = bundle.build(self.db, sha2, labels, whole=whole)["entries"]["demo"]
+        self.assertEqual((second["item.demo.cog"]["t"], second["item.demo.axle"]["t"]), ("鋼の歯車", "車軸"))
+
     def test_lookup_needs_the_same_source_hash(self):
         ingest.ingest_jar(self.db, self.jar)
         add_translation(self.db, "item.demo.gear", "鉄の歯車", "sara")

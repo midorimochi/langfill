@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS strings(
 CREATE TABLE IF NOT EXISTS string_sources(
     source_id INTEGER NOT NULL, string_id INTEGER NOT NULL, seq INTEGER NOT NULL,
     PRIMARY KEY(source_id, string_id));
+-- 原文から、それが入っている取り込み元を引く（配る訳を選ぶ時に使う。Rust の版はこれが無いと起動しない）
+CREATE INDEX IF NOT EXISTS string_sources_string ON string_sources(string_id, source_id);
 -- MOD 自身が持っている訳（人の訳として扱う）
 CREATE TABLE IF NOT EXISTS existing(
     key TEXT NOT NULL, locale TEXT NOT NULL, text TEXT NOT NULL, source_id INTEGER NOT NULL,
@@ -128,3 +130,21 @@ def unfinished_namespaces(db, label, locale="ja_jp"):
               AND (SELECT COUNT(*) FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                    AND t.model = :label) < 2""", {"locale": locale, "label": label})
     return {r["ns"] for r in rows}
+
+
+def unfinished_units(db, label, locale="ja_jp"):
+    """label の訳がまだそろっていない「単位」の集まり。単位は (取り込み元の id, 名前空間)。
+
+    取り込み元は jar か、クエストのパック。そろっていないの決め方は `unfinished_namespaces` と同じで、
+    見る範囲だけが違う（名前空間の全体ではなく、その取り込み元に入っている分だけ）。
+    同じ名前空間を持つ別の jar（MOD の別のバージョン・別のパックのクエスト）を取り込んでも、
+    前にそろえた jar の訳はそのまま配れる。
+    """
+    rows = db.execute(
+        f"""SELECT DISTINCT x.source_id, s.ns FROM strings s JOIN string_sources x ON x.string_id = s.id
+            WHERE s.kind IN ('lang', 'quest') AND {NEEDS_SQL}
+              AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
+                              AND t.model = :label AND t.status IN ('ok', 'same'))
+              AND (SELECT COUNT(*) FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
+                   AND t.model = :label) < 2""", {"locale": locale, "label": label})
+    return {(r[0], r[1]) for r in rows}

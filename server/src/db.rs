@@ -20,8 +20,16 @@ pub struct Db {
 	pub conn: Connection,
 	/// ほかの接続が DB を書き換えると変わる番号（`PRAGMA data_version`）
 	version: i64,
-	/// (ラベル, 言語) → そのラベルの訳がそろっていない名前空間。DB が書き換わるまで使い回す
-	unfinished: HashMap<(String, String), Rc<HashSet<String>>>,
+	/// (ラベル, 言語) → そのラベルの訳がそろっていない所。DB が書き換わるまで使い回す
+	unfinished: HashMap<(String, String), Rc<Unfinished>>,
+}
+
+/// あるラベルの訳が、まだそろっていない所
+struct Unfinished {
+	/// 単位（取り込み元の id, 名前空間）。`store.unfinished_units` と同じ
+	units: HashSet<(i64, String)>,
+	/// 名前空間の全体で見た時。`store.unfinished_namespaces` と同じ。取り込み元の無い原文に使う
+	namespaces: HashSet<String>,
 }
 
 /// 配ると決まった訳（原文 1 つ分）
@@ -36,6 +44,8 @@ pub struct Served {
 struct Candidate {
 	/// `translations.id`（入った順）
 	id: i64,
+	/// `strings.id`
+	string: i64,
 	ns: String,
 	key: String,
 	src_hash: String,
@@ -45,12 +55,20 @@ struct Candidate {
 
 impl Candidate {
 	fn read(row: &rusqlite::Row) -> rusqlite::Result<Candidate> {
-		Ok(Candidate { id: row.get(0)?, ns: row.get(1)?, key: row.get(2)?, src_hash: row.get(3)?, text: row.get(4)?, model: row.get(5)? })
+		Ok(Candidate {
+			id: row.get(0)?,
+			ns: row.get(1)?,
+			key: row.get(2)?,
+			src_hash: row.get(3)?,
+			text: row.get(4)?,
+			model: row.get(5)?,
+			string: row.get(6)?,
+		})
 	}
 }
 
 /// 訳の候補を読む文の頭（後ろに条件を付ける）
-const CANDIDATES: &str = "SELECT t.id, s.ns, s.key, s.src_hash, t.text, t.model FROM strings s
+const CANDIDATES: &str = "SELECT t.id, s.ns, s.key, s.src_hash, t.text, t.model, s.id FROM strings s
             JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'";
 
 fn open(path: &str) -> rusqlite::Result<Connection> {
@@ -84,6 +102,13 @@ pub fn check(path: &str) -> Result<(), String> {
 	if !columns.iter().any(|c| c == "tries") {
 		return Err("requests 表が前の形（列 tries が無い）。mctl で一度開くと直る".into());
 	}
+	// 原文から取り込み元を引くインデックス。無いと、配る訳を選ぶたびに表の全部を読むことになる
+	let indexed: i64 = conn
+		.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'string_sources_string'", [], |r| r.get(0))
+		.map_err(|e| e.to_string())?;
+	if indexed == 0 {
+		return Err("インデックス string_sources_string が無い。mctl で一度開くと直る".into());
+	}
 	Ok(())
 }
 
@@ -102,39 +127,53 @@ impl Db {
 		Ok(())
 	}
 
-	/// label の訳がまだそろっていない名前空間の集まり（`store.unfinished_namespaces` と同じ）。
+	/// label の訳がまだそろっていない所（`store.unfinished_units` と `store.unfinished_namespaces` と同じ）。
 	///
 	/// 訳が要る原文のうち、label で検査を通った訳が無く、試した回数が 2 回より少ないものが 1 つでも残っていれば、
-	/// その名前空間は「そろっていない」。label の訳が 1 つも無い名前空間もここに入る。
-	fn unfinished(&mut self, label: &str, locale: &str) -> rusqlite::Result<Rc<HashSet<String>>> {
+	/// その原文が入っている単位（取り込み元ごとの名前空間）と、その名前空間は「そろっていない」。
+	fn unfinished(&mut self, label: &str, locale: &str) -> rusqlite::Result<Rc<Unfinished>> {
 		let key = (label.to_string(), locale.to_string());
 		if let Some(found) = self.unfinished.get(&key) {
 			return Ok(found.clone());
 		}
-		let sql = format!(
-			"SELECT DISTINCT s.ns FROM strings s
-            WHERE s.kind IN ('lang', 'quest') AND {NEEDS_SQL}
+		// まだ片付いていない原文（s）の条件
+		let open = format!(
+			"s.kind IN ('lang', 'quest') AND {NEEDS_SQL}
               AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                               AND t.model = :label AND t.status IN ('ok', 'same'))
               AND (SELECT COUNT(*) FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                    AND t.model = :label) < 2"
 		);
-		let mut stmt = self.conn.prepare_cached(&sql)?;
-		let rows = stmt.query_map(named_params! {":locale": locale, ":label": label}, |r| r.get::<_, String>(0))?;
-		let mut set = HashSet::new();
-		for ns in rows {
-			set.insert(ns?);
+		let mut namespaces = HashSet::new();
+		{
+			let mut stmt = self.conn.prepare_cached(&format!("SELECT DISTINCT s.ns FROM strings s\n            WHERE {open}"))?;
+			let rows = stmt.query_map(named_params! {":locale": locale, ":label": label}, |r| r.get::<_, String>(0))?;
+			for ns in rows {
+				namespaces.insert(ns?);
+			}
 		}
-		drop(stmt);
-		let set = Rc::new(set);
-		self.unfinished.insert(key, set.clone());
-		Ok(set)
+		let mut units = HashSet::new();
+		{
+			let mut stmt = self.conn.prepare_cached(&format!(
+				"SELECT DISTINCT x.source_id, s.ns FROM strings s JOIN string_sources x ON x.string_id = s.id\n            WHERE {open}"
+			))?;
+			let rows =
+				stmt.query_map(named_params! {":locale": locale, ":label": label}, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+			for unit in rows {
+				units.insert(unit?);
+			}
+		}
+		let found = Rc::new(Unfinished { units, namespaces });
+		self.unfinished.insert(key, found.clone());
+		Ok(found)
 	}
 
 	/// 配る訳を選ぶ（`export.served_where` と同じ）。返すのは (名前空間, キー) → 訳。
 	///
 	/// 検査を通った訳だけを、ラベルの優先の順で選ぶ。同じ順位なら後から入った訳。
 	/// whole に入れたラベルは MOD 単位で切り替える: その MOD の訳が全部そろうまでは、その MOD に使わない。
+	/// 「MOD」の単位は、取り込み元（jar・クエストのパック）ごとの名前空間。原文がいくつかの取り込み元に入っている時は、
+	/// そのどれか 1 つでそろっていれば使う。取り込み元の無い原文は、名前空間の全体で見る。
 	/// rows は、訳の候補を入った順（`translations.id` の順）に並べたもの。
 	fn pick(
 		&mut self, labels: &[String], locale: &str, whole: &[String], rows: Vec<Candidate>,
@@ -143,12 +182,27 @@ impl Db {
 		for label in whole {
 			unfinished.insert(label.as_str(), self.unfinished(label, locale)?);
 		}
+		// 原文 → それが入っている取り込み元（MOD 単位のラベルの候補の分だけ引く）
+		let mut homes: HashMap<i64, Vec<i64>> = HashMap::new();
 		let mut best: BTreeMap<(String, String), Served> = BTreeMap::new();
 		for row in rows {
 			let Some(model) = row.model else { continue };
 			let Some(order) = labels.iter().position(|l| *l == model) else { continue };
-			if unfinished.get(model.as_str()).is_some_and(|set| set.contains(&row.ns)) {
-				continue;
+			if let Some(open) = unfinished.get(model.as_str()) {
+				if !homes.contains_key(&row.string) {
+					let mut stmt = self.conn.prepare_cached("SELECT source_id FROM string_sources WHERE string_id = ?")?;
+					let sources = stmt.query_map([row.string], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+					homes.insert(row.string, sources);
+				}
+				let sources = &homes[&row.string];
+				let held = if sources.is_empty() {
+					open.namespaces.contains(&row.ns)
+				} else {
+					sources.iter().all(|source| open.units.contains(&(*source, row.ns.clone())))
+				};
+				if held {
+					continue;
+				}
 			}
 			let key = (row.ns, row.key);
 			if best.get(&key).is_none_or(|cur| order <= cur.order) {
@@ -290,5 +344,73 @@ impl Pool {
 			return Err(Fail::Internal("PoolClosed".into()));
 		}
 		wait.await.unwrap_or_else(|_| Err(Fail::Internal("WorkerPanicked".into())))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// 前のバージョンの jar（1）と新しいバージョンの jar（2）が同じ名前空間を持つ DB。
+	/// 原文 1・2 は両方の jar に、3・4 は新しい jar にだけ入っている。5 は取り込み元の無い原文。
+	fn sample() -> Db {
+		let conn = Connection::open_in_memory().unwrap();
+		conn.execute_batch(
+			"CREATE TABLE sources(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, sha1 TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
+			CREATE TABLE strings(id INTEGER PRIMARY KEY, ns TEXT NOT NULL, key TEXT NOT NULL, src_hash TEXT NOT NULL,
+				src_text TEXT NOT NULL, kind TEXT NOT NULL, skip TEXT);
+			CREATE TABLE string_sources(source_id INTEGER NOT NULL, string_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+				PRIMARY KEY(source_id, string_id));
+			CREATE INDEX string_sources_string ON string_sources(string_id, source_id);
+			CREATE TABLE existing(key TEXT NOT NULL, locale TEXT NOT NULL, text TEXT NOT NULL, source_id INTEGER NOT NULL);
+			CREATE TABLE translations(id INTEGER PRIMARY KEY, string_id INTEGER NOT NULL, locale TEXT NOT NULL, text TEXT NOT NULL,
+				origin TEXT NOT NULL, model TEXT, status TEXT NOT NULL);
+			INSERT INTO sources VALUES (1, 'jar', 'a', 'v1'), (2, 'jar', 'b', 'v2');
+			INSERT INTO strings VALUES (1, 'demo', 'k1', 'h1', 'One', 'lang', NULL), (2, 'demo', 'k2', 'h2', 'Two', 'lang', NULL),
+				(3, 'demo', 'k3', 'h3', 'Three', 'lang', NULL), (4, 'demo', 'k4', 'h4', 'Four', 'lang', NULL),
+				(5, 'demo', 'k5', 'h5', 'Five', 'term', NULL);
+			INSERT INTO string_sources VALUES (1, 1, 0), (1, 2, 1), (2, 1, 0), (2, 2, 1), (2, 3, 2), (2, 4, 3);
+			INSERT INTO translations(string_id, locale, text, origin, model, status) VALUES
+				(1, 'ja_jp', '一', 'model', 'whole', 'ok'), (2, 'ja_jp', '二', 'model', 'whole', 'ok'),
+				(3, 'ja_jp', '三', 'model', 'whole', 'ok'), (3, 'ja_jp', 'さん', 'model', 'base', 'ok'),
+				(5, 'ja_jp', '五', 'model', 'whole', 'ok');",
+		)
+		.unwrap();
+		Db { conn, version: -1, unfinished: HashMap::new() }
+	}
+
+	fn texts(served: BTreeMap<(String, String), Served>) -> Vec<(String, String)> {
+		served.into_iter().map(|((_, key), s)| (key, s.text)).collect()
+	}
+
+	fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+		items.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect()
+	}
+
+	#[test]
+	fn whole_label_is_switched_per_source() {
+		let mut db = sample();
+		let labels = vec!["whole".to_string(), "base".to_string()];
+		let whole = vec!["whole".to_string()];
+		// 前の jar はそろっている
+		assert_eq!(texts(db.served_of_source(&labels, "ja_jp", &whole, 1).unwrap()), pairs(&[("k1", "一"), ("k2", "二")]));
+		// 新しい jar: 前の jar にもある原文は使う。新しい jar にしか無い原文は、そろうまでほかのラベルの訳を配る
+		assert_eq!(
+			texts(db.served_of_source(&labels, "ja_jp", &whole, 2).unwrap()),
+			pairs(&[("k1", "一"), ("k2", "二"), ("k3", "さん")])
+		);
+		assert_eq!(texts(db.served_of_strings(&labels, "ja_jp", &whole, &[1, 3]).unwrap()), pairs(&[("k1", "一"), ("k3", "さん")]));
+		// 取り込み元の無い原文は、名前空間の全体で見る（まだそろっていない）
+		assert!(db.served_of_strings(&labels, "ja_jp", &whole, &[5]).unwrap().is_empty());
+		// 新しい jar もそろった
+		db.conn
+			.execute_batch("INSERT INTO translations(string_id, locale, text, origin, model, status) VALUES (4, 'ja_jp', '四', 'model', 'whole', 'ok')")
+			.unwrap();
+		db.unfinished.clear();
+		assert_eq!(
+			texts(db.served_of_source(&labels, "ja_jp", &whole, 2).unwrap()),
+			pairs(&[("k1", "一"), ("k2", "二"), ("k3", "三"), ("k4", "四")])
+		);
+		assert_eq!(texts(db.served_of_strings(&labels, "ja_jp", &whole, &[5]).unwrap()), pairs(&[("k5", "五")]));
 	}
 }

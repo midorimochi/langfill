@@ -5,7 +5,7 @@ import os
 import zipfile
 
 from .llm import cost_usd
-from .store import NEEDS_SQL, unfinished_namespaces
+from .store import NEEDS_SQL, unfinished_namespaces, unfinished_units
 
 PACK_FORMAT = 34  # Minecraft 1.21.1 のリソースパックの番号（クライアントの jar の version.json で確かめた）
 
@@ -16,6 +16,9 @@ def served(db, models, locale="ja_jp", whole=()):
     models は、先に書いたラベルの訳を優先する。
     whole に入れたラベルは MOD 単位で切り替える: その MOD の訳が全部そろうまでは、その MOD に使わない
     （名前を訳し直した MOD で、訳し直す前の文と名前が食い違わないようにするため）。
+    「MOD」の単位は、取り込み元（jar・クエストのパック）ごとの名前空間（`store.unfinished_units`）。
+    原文がいくつかの取り込み元に入っている時は、そのどれか 1 つでそろっていれば使う
+    （MOD の新しいバージョンに原文が増えても、前のバージョンでそろえた訳は配り続ける）。
     """
     return served_where(db, models, locale, whole, "s.kind = 'lang'", {})
 
@@ -24,15 +27,35 @@ def served_where(db, models, locale, whole, where, params):
     """`served` と同じ選び方で、where（`strings s` への条件）に当たる原文だけを見る。
     API の束（jar ごと）と、訳を引く呼び出しが使う。"""
     order = {m: i for i, m in enumerate(models)}
-    unfinished = {m: unfinished_namespaces(db, m, locale) for m in whole}
+    units = {m: unfinished_units(db, m, locale) for m in whole}
     rows = db.execute(
         f"""SELECT s.id, s.ns, s.key, s.src_text, s.src_hash, t.text, t.model FROM strings s
             JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'
             WHERE {where} AND {NEEDS_SQL} ORDER BY t.id""",
         {**params, "locale": locale}).fetchall()
+    homes, namespaces = {}, {}
+    if any(r["model"] in units for r in rows):
+        # 原文 → それが入っている取り込み元
+        for x in db.execute(
+                f"""SELECT x.string_id, x.source_id FROM string_sources x JOIN strings s ON s.id = x.string_id
+                    WHERE {where}""", params):
+            homes.setdefault(x[0], []).append(x[1])
+        # 取り込み元の無い原文（用語など）は、名前空間の全体で見る
+        namespaces = {m: unfinished_namespaces(db, m, locale) for m in whole}
+
+    def held(r):
+        """MOD 単位で切り替えるラベルの訳で、その MOD がまだそろっていない。"""
+        unit = units.get(r["model"])
+        if unit is None:
+            return False
+        sources = homes.get(r["id"])
+        if not sources:
+            return r["ns"] in namespaces[r["model"]]
+        return all((source, r["ns"]) in unit for source in sources)
+
     best = {}
     for r in rows:
-        if r["model"] not in order or r["ns"] in unfinished.get(r["model"], ()):
+        if r["model"] not in order or held(r):
             continue
         cur = best.get((r["ns"], r["key"]))
         if cur is None or order[r["model"]] <= order[cur["model"]]:
