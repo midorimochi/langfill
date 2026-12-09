@@ -23,3 +23,9 @@ mod/.gradle/
 mod/build/
 mod/run/
 mod/runs/
+
+# 自分のサーバーに置く時のユニットとスクリプト（手元だけ）
+deploy/
+
+# Rust の版（server/）のビルドの成果物
+server/target/

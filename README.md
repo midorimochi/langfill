@@ -8,10 +8,10 @@ Many mods ship without a `ja_jp` language file, or with one that is missing keys
 
 In development. Nothing has been released yet.
 
-- This repository contains the **translation server** (Python, in `mctl/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
+- This repository contains the **translation server** (Python, in `mctl/`; the part that serves translations also exists as a small Rust binary, in `server/`) and a first version of the **client mod** (NeoForge, Minecraft 1.21.1, in `mod/`).
 - The client mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. There is no download yet.
 - FTB Quests support is experimental: it has been tried in a development client and in one real modpack, in single player and on one multiplayer server.
-- The server has only been run locally (`127.0.0.1`). There is no public instance.
+- The server has only been run on a private network. There is no public instance.
 
 ## How it works
 
@@ -48,6 +48,7 @@ python -m venv .venv
 - `mctl serve` runs the API on `127.0.0.1:8787`.
 - `mctl work` processes the request queue. It needs API keys for the LLMs (Claude: `ANTHROPIC_API_KEY`, as an environment variable or in a `.env` file in this folder; Sarashina: the `SARASHINA_API_KEY` environment variable).
 - Tests: `.venv\Scripts\python -m unittest discover tests`
+- `server/` is the serving side (`mctl serve`) rewritten in Rust, for machines where memory matters: `cargo build --release`, then `langfill-server --db data/store.sqlite`. It takes the same options, reads the same database (create it with `mctl` first) and gives the same responses, byte for byte. `tools/compare_servers.py --rust <binary>` starts both on copies of the database and checks that. Translating (`mctl work`) and reading mod files stay in Python.
 
 The sample data used during development (mod jars, the vanilla language files and modpack quest files) belongs to other people and is not included in this repository. Commands and tests that read from `samples/` will not work without it.
 
