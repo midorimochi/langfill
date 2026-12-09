@@ -10,6 +10,7 @@ Claude Code のサブエージェントで、このスクリプトは LLM を呼
 - export: まだ訳が残っている MOD ごとに、次の段（物の名前 → 語句 → 本体）のジョブを `<root>/<名前空間>/` に書き出す。
   取り込んでいないジョブが残っている MOD は、書き出さずにそのジョブをもう一度並べる。
   サブエージェントに渡す組（ジョブをいくつかまとめたもの）を `<root>/round.json` に書く
+  （同じ中身の短い形が `<root>/round-specs.json`）
 - import: 訳の書かれたジョブを、MOD ごとに検査して取り込む
 - status: MOD ごとの、残っている原文の数
 
@@ -103,6 +104,28 @@ def make_groups(root, per_ns, max_jobs, max_bytes):
     return groups
 
 
+def short_specs(groups):
+    """組を短い形にする（ワークフローなどに引数で渡す用）。1 つの組は {"c": chain か "", "s": "名前空間:1-4;名前空間:2"}。"""
+    out = []
+    for g in groups:
+        per = {}
+        for j in g["jobs"]:
+            per.setdefault(j["ns"], []).append(int(j["job"]))
+        parts = []
+        for ns, nums in per.items():
+            nums.sort()
+            runs, start, prev = [], nums[0], nums[0]
+            for n in nums[1:]:
+                if n != prev + 1:
+                    runs.append((start, prev))
+                    start = n
+                prev = n
+            runs.append((start, prev))
+            parts.append(ns + ":" + ",".join(str(a) if a == b else f"{a}-{b}" for a, b in runs))
+        out.append({"c": g["chain"] or "", "s": ";".join(parts)})
+    return out
+
+
 def cmd_status(db, args):
     left = left_by_namespace(db, args.label)
     total_n = sum(n for n, _ in left.values())
@@ -140,6 +163,8 @@ def cmd_export(db, args):
     os.makedirs(args.root, exist_ok=True)
     with open(os.path.join(args.root, "round.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"groups": groups}, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(args.root, "round-specs.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(short_specs(groups), f, ensure_ascii=False, separators=(",", ":"))
     jobs = sum(len(names) for names in per_ns.values())
     print(f"LLM を呼ばずに決まった原文 {direct} 個を保存した")
     print(f"MOD {len(per_ns)} 個、ジョブ {jobs} 個（" + "、".join(f"{retranslate.STAGES[k]} {v}" for k, v in stages.items())
