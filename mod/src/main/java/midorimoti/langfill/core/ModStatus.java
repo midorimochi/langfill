@@ -3,6 +3,7 @@ package midorimoti.langfill.core;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,8 +49,10 @@ public final class ModStatus {
 	 * @param name 画面に出す名前
 	 * @param translations 束に入っている訳の数
 	 * @param percent サーバーの側で片付いた割合（0〜100）
-	 * @param namespaces 束に入っている名前空間（訳を切る時に使う）
-	 * @param disabled その名前空間が全部、設定で切ってある
+	 * @param namespaces 訳を切る時に対象にする名前空間。この jar の束だけにある名前空間
+	 *        （ほかの jar の束にもある名前空間は入れない。入れると、片方を切った時にもう片方の訳も切れて、表示と食い違う）。
+	 *        この jar だけの名前空間が 1 つも無い時は、束の名前空間の全部
+	 * @param disabled namespaces が全部、設定で切ってある
 	 */
 	public record Row(String name, String sha1, State state, int translations, int percent, List<String> namespaces,
 			boolean disabled) {
@@ -91,10 +94,22 @@ public final class ModStatus {
 	 */
 	public static List<Row> rows(Map<String, String> names, Map<String, Info> infos, Map<String, Store.Check> checks,
 			Set<String> disabled) {
+		// 名前空間 → それを持つ jar の数（入っている jar の束だけを数える）
+		Map<String, Integer> holders = new HashMap<>();
+		for (String sha1 : names.keySet()) {
+			Info info = infos.get(sha1);
+			if (info != null) {
+				info.namespaces().forEach(ns -> holders.merge(ns, 1, Integer::sum));
+			}
+		}
 		List<Row> out = new ArrayList<>(names.size());
 		for (Map.Entry<String, String> e : names.entrySet()) {
 			Info info = infos.get(e.getKey());
 			List<String> namespaces = info == null ? List.of() : info.namespaces();
+			List<String> own = namespaces.stream().filter(ns -> holders.get(ns) == 1).toList();
+			if (!own.isEmpty()) {
+				namespaces = own;
+			}
 			out.add(new Row(e.getValue(), e.getKey(), state(info, checks.get(e.getKey())), info == null ? 0 : info.size(),
 					info == null ? 0 : (int) Math.max(0, Math.min(100, Math.floor(info.complete() * 100))), namespaces,
 					!namespaces.isEmpty() && disabled.containsAll(namespaces)));

@@ -187,6 +187,27 @@ class FetcherTest {
 	}
 
 	@Test
+	void sharedNamespacesAreNotToggledWithOneMod() {
+		// 2 つの jar が同じ名前空間（中に入っているライブラリなど）を持つ時、切り替えの対象は、その jar だけの名前空間
+		Map<String, String> names = new java.util.LinkedHashMap<>();
+		names.put("a", "A");
+		names.put("b", "B");
+		names.put("c", "C");
+		Map<String, ModStatus.Info> infos = Map.of(
+				"a", new ModStatus.Info(5, 1.0, List.of("a", "lib")),
+				"b", new ModStatus.Info(5, 1.0, List.of("b", "lib")),
+				"c", new ModStatus.Info(5, 1.0, List.of("lib")));  // 自分だけの名前空間が無い jar は、束の全部
+		java.util.function.Function<java.util.Set<String>, List<String>> shown = disabled -> ModStatus
+				.rows(names, infos, Map.of(), disabled).stream().map(r -> r.name() + (r.disabled() ? "-" : "+")).toList();
+		List<ModStatus.Row> rows = ModStatus.rows(names, infos, Map.of(), java.util.Set.of());
+		assertEquals(List.of(List.of("a"), List.of("b"), List.of("lib")), rows.stream().map(ModStatus.Row::namespaces).toList());
+		// A を切っても B は切れない。A を切る → B を切る → A を戻す、の後も、表示と設定が合う
+		assertEquals(List.of("A-", "B+", "C+"), shown.apply(java.util.Set.of("a")));
+		assertEquals(List.of("A+", "B-", "C+"), shown.apply(java.util.Set.of("b")));
+		assertEquals(List.of("A+", "B+", "C-"), shown.apply(java.util.Set.of("lib")));
+	}
+
+	@Test
 	void changedBundleReplacesTheSavedOne() {
 		bundles.put(HAVE, bundle(HAVE, "鉄の歯車", 1.0));
 		fetcher().run(List.of(HAVE));
