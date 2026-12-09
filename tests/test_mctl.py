@@ -692,22 +692,22 @@ class IngestTest(unittest.TestCase):
             os.makedirs(os.path.join(tmp, "chapters"))
             os.makedirs(os.path.join(tmp, "reward_tables"))
             files = {
-                "data.snbt": '{ title: "&dMy Pack&r", version: 13 }',
-                "chapter_groups.snbt": '{ chapter_groups: [{ id: "1E3C4B5FFAE48A39", title: "Campaign" }] }',
-                os.path.join("chapters", "act_i.snbt"): """{
-                    id: "44789E48CD607F46"
-                    title: "Act I"
-                    subtitle: ["Lv. 1-15"]
+                "data.snbt": '{ title: "&dExample Pack&r", version: 13 }',
+                "chapter_groups.snbt": '{ chapter_groups: [{ id: "00000000000000A1", title: "Main Story" }] }',
+                os.path.join("chapters", "first.snbt"): """{
+                    id: "00000000000000B2"
+                    title: "First Steps"
+                    subtitle: ["For beginners"]
                     quests: [
-                        { id: "30403B3DE1E47F33", title: "Welcome!", subtitle: "Table of Contents",
+                        { id: "00000000000000C3", title: "Hello", subtitle: "Start here",
                           description: ["Read this.", "", "{image:a:b.png width:10 height:10}", "{@pagebreak}", "More."],
                           tasks: [{ id: "0abc", title: "Click Once Read", type: "checkmark" }, { id: "0ABD", type: "checkmark" }],
-                          rewards: [{ id: "4E506FC73E0B1EAC", item: "minecraft:bread", title: "Bread", type: "item" }] }
-                        { id: "5555555555555555", tasks: [ ] }
+                          rewards: [{ id: "00000000000000D4", item: "minecraft:bread", title: "Bread", type: "item" }] }
+                        { id: "00000000000000E5", tasks: [ ] }
                     ]
                 }""",
                 os.path.join("reward_tables", "loot.snbt"): """{
-                    id: "7777777777777777", title: "Common Loot",
+                    id: "00000000000000F6", title: "Common Loot",
                     rewards: [{ item: "minecraft:stick", title: "A Stick", type: "item" }]
                 }""",
             }
@@ -716,28 +716,28 @@ class IngestTest(unittest.TestCase):
                     f.write(text)
             table, sha1 = ingest.legacy_quest_table(tmp)
             self.assertEqual(table, {
-                "file.0000000000000001.title": "&dMy Pack&r",
-                "chapter_group.1E3C4B5FFAE48A39.title": "Campaign",
-                "chapter.44789E48CD607F46.title": "Act I",
-                "chapter.44789E48CD607F46.chapter_subtitle": ["Lv. 1-15"],
-                "quest.30403B3DE1E47F33.title": "Welcome!",
-                "quest.30403B3DE1E47F33.quest_subtitle": "Table of Contents",
+                "file.0000000000000001.title": "&dExample Pack&r",
+                "chapter_group.00000000000000A1.title": "Main Story",
+                "chapter.00000000000000B2.title": "First Steps",
+                "chapter.00000000000000B2.chapter_subtitle": ["For beginners"],
+                "quest.00000000000000C3.title": "Hello",
+                "quest.00000000000000C3.quest_subtitle": "Start here",
                 # 説明文は行の数と順番を変えない（空行・画像・ページの区切りも 1 行）
-                "quest.30403B3DE1E47F33.quest_desc": ["Read this.", "", "{image:a:b.png width:10 height:10}", "{@pagebreak}", "More."],
+                "quest.00000000000000C3.quest_desc": ["Read this.", "", "{image:a:b.png width:10 height:10}", "{@pagebreak}", "More."],
                 # id は 16 桁の大文字にそろえる。タイトルが無い物は入れない
                 "task.0000000000000ABC.title": "Click Once Read",
-                "reward.4E506FC73E0B1EAC.title": "Bread",
+                "reward.00000000000000D4.title": "Bread",
                 # 報酬テーブルの中の報酬は id が無いので入れない
-                "reward_table.7777777777777777.title": "Common Loot",
+                "reward_table.00000000000000F6.title": "Common Loot",
             })
             db = store.connect(":memory:")
             self.assertEqual(ingest.ingest_legacy_quests(db, tmp), 14)
             self.assertIsNone(ingest.ingest_legacy_quests(db, tmp))  # 同じ中身は 2 回入れない
             rows = {r["key"]: r["skip"] for r in db.execute("SELECT key, skip FROM strings WHERE ns = 'ftbquests'")}
-            self.assertIsNone(rows["quest.30403B3DE1E47F33.quest_desc#0"])
-            self.assertEqual(rows["quest.30403B3DE1E47F33.quest_desc#1"], "no_letters")
-            self.assertEqual(rows["quest.30403B3DE1E47F33.quest_desc#2"], "directive")
-            self.assertEqual(rows["quest.30403B3DE1E47F33.quest_desc#3"], "directive")
+            self.assertIsNone(rows["quest.00000000000000C3.quest_desc#0"])
+            self.assertEqual(rows["quest.00000000000000C3.quest_desc#1"], "no_letters")
+            self.assertEqual(rows["quest.00000000000000C3.quest_desc#2"], "directive")
+            self.assertEqual(rows["quest.00000000000000C3.quest_desc#3"], "directive")
             # 中身が変わると、別の物として入る
             with open(os.path.join(tmp, "data.snbt"), "w", encoding="utf-8") as f:
                 f.write('{ title: "Renamed" }')
