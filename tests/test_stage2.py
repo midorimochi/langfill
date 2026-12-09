@@ -269,6 +269,69 @@ class WorkerTest(Stage2Case):
         now[0] = 3601.0
         self.assertTrue(spot.claude_ok(self.db))
 
+    def test_sarashina_down_keeps_the_request_in_the_queue(self):
+        # Claude も Sarashina も使えない時は、依頼を failed・done にしない（サーバーが 24 時間入れ直さなくなる）
+        os.environ.pop("ANTHROPIC_API_KEY")
+        run = FakeRun(fail={"sarashina3.2-translate": llm.Fatal("HTTP 401: bad key")})
+        now = [0.0]
+        spot = self.spot(run, clock=lambda: now[0], cooldown=3600)
+        self.queue()
+        fetch = worker.LocalJars(self.jars)
+        self.assertFalse(worker.process_one(self.db, fetch, spot, self.labels, self.log.append))
+        self.assertEqual(self.state(), ["queued"])
+        self.assertEqual(self.db.execute("SELECT note, tries FROM requests").fetchone()[:], ("later: sarashina: Fatal: HTTP 401: bad key", 0))
+        self.assertEqual(len(run.calls), 1)
+        # 待っている間は、依頼にも API にも触らない
+        self.assertTrue(spot.paused(self.db))
+        self.assertFalse(worker.process_one(self.db, fetch, spot, self.labels, self.log.append))
+        self.assertEqual(len(run.calls), 1)
+        # 待ちが明けたら訳す
+        now[0] = 3601.0
+        run.fail.clear()
+        self.assertTrue(worker.process_one(self.db, fetch, spot, self.labels, self.log.append))
+        self.assertEqual(self.state(), ["done"])
+        self.assertEqual(bundle.build(self.db, self.sha1, self.labels)["complete"], 1.0)
+
+    def test_sarashina_calls_that_all_fail_pause_the_worker(self):
+        # 回数の制限・サーバーの不調・通信の失敗は、呼び出しの記録に transient と残るだけで、例外にはならない。
+        # 1 つ残らずそうだった時は、列の jar を次々に done にせず、止める
+        os.environ.pop("ANTHROPIC_API_KEY")
+
+        class Down(FakeRun):
+            def __call__(self, db, args):
+                self.calls.append((args.model, args.label, args.ns, False))
+                run_id = db.execute("INSERT INTO runs(started, model, effort) VALUES (datetime('now'), ?, 'low')",
+                                    (args.label,)).lastrowid
+                db.execute("INSERT INTO calls(run_id, n_strings, error) VALUES (?, 3, 'transient: HTTP 503')", (run_id,))
+                db.commit()
+
+        spot = self.spot(Down())
+        self.queue()
+        self.assertFalse(worker.process_one(self.db, worker.LocalJars(self.jars), spot, self.labels, self.log.append))
+        self.assertEqual(self.state(), ["queued"])
+        self.assertTrue(spot.paused(self.db))
+
+    def test_waits_survive_a_restart(self):
+        # `--once` を繰り返し起動する時も、前の回の待ちを守る
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "state.json")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        run = FakeRun(fail={"claude-haiku-5-5": llm.Unavailable("APIStatusError 402 billing_error")})
+        now = [5000.0]
+        ingest.ingest_jar(self.db, self.jar)
+        self.spot(run, clock=lambda: now[0], cooldown=3600, state=worker.State(path)).translate_ns(self.db, "demo")
+        again = self.spot(FakeRun(), clock=lambda: now[0], state=worker.State(path))
+        self.assertFalse(again.claude_ok(self.db))
+        self.assertFalse(again.paused(self.db))  # Sarashina は使える
+        now[0] = 8601.0
+        self.assertTrue(again.claude_ok(self.db))
+
+    def test_missing_sdk_means_claude_is_unavailable(self):
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {"anthropic": None}):
+            with self.assertRaises(llm.Unavailable):
+                llm.new_client()
+
     def test_no_api_key_uses_sarashina_only(self):
         os.environ.pop("ANTHROPIC_API_KEY")
         run = FakeRun()

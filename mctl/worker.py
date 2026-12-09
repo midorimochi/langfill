@@ -7,9 +7,15 @@
 その場の翻訳（`Spot`）: Claude の API が使える間は Claude で訳し、使えない時と残った分は Sarashina の 3 段構えで訳す。
 - 使えない = API キーが無い、認証に失敗した、クレジットが無い（`llm.Unavailable`）、1 日の上限に達した
 - 使えないと分かったら、しばらく（cooldown 秒）は Claude を試さない
+- Sarashina も使えない（キーが無い・認証の失敗・呼び出しが全部「今は無理」で終わった）時は、依頼を列に残して、
+  その回を止める（`Paused`）。依頼を failed や done にしない（サーバーは、それらを 24 時間は列に入れ直さない）
+
+待ち（Claude・Sarashina・jar の取得）は `State` のファイルにも書く。`--once` を繰り返し起動する動かし方でも、
+前の回の待ちを守る。
 """
 import argparse
 import datetime
+import json
 import os
 import time
 import zipfile
@@ -29,6 +35,41 @@ SARASHINA_STAGES = (
 
 class OverBudget(llm.Fatal):
     """その場の翻訳の、1 日の上限に達した。"""
+
+
+class Paused(Exception):
+    """その場の翻訳が、今はどれも使えない。依頼は列に残して、後の回でやり直す。"""
+
+
+class State:
+    """起動をまたいで覚えておく待ち（JSON の 1 ファイル。path が無ければメモリーの中だけ）。"""
+
+    def __init__(self, path=None):
+        self.path, self.data = path, {}
+        if path and os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                self.data = data if isinstance(data, dict) else {}
+            except (ValueError, OSError):
+                self.data = {}
+
+    def get(self, name, default=0.0):
+        value = self.data.get(name, default)
+        return float(value) if isinstance(value, (int, float)) else default
+
+    def set(self, **values):
+        self.data.update(values)
+        if self.path:
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.data, f)
+            os.replace(self.path + ".tmp", self.path)
+
+
+def _clock(clock, state):
+    """ファイルに残す待ちは、起動をまたいで比べられる時計（time.time）で数える。"""
+    return clock or (time.time if state is not None and state.path else time.monotonic)
 
 
 def make_args(**kw):
@@ -63,19 +104,46 @@ class Spot:
     def __init__(self, run, claude_model="claude-haiku-5-5", claude_effort="low", claude_label=None, plain=False,
                  sarashina_label="tr→nano→mini", names_model="sarashina3.2-mini-thinking",
                  daily_usd=25.0, cooldown=3600.0, use_claude=True, use_sarashina=True, served_labels=(),
-                 clock=time.monotonic, log=print):
+                 clock=None, log=print, state=None):
         if use_claude:
             check_price(claude_model)
         self.run = run  # run(db, args): `mctl translate` と同じ処理
         self.claude_model, self.claude_effort, self.plain = claude_model, claude_effort, plain
         self.claude_label = claude_label or claude_model
         self.sarashina_label, self.names_model = sarashina_label, names_model
-        self.daily_usd, self.cooldown, self.clock, self.log = daily_usd, cooldown, clock, log
+        self.state = state if state is not None else State()
+        self.daily_usd, self.cooldown, self.clock, self.log = daily_usd, cooldown, _clock(clock, state), log
         self.use_claude, self.use_sarashina = use_claude, use_sarashina
         # 配っているラベル。このどれかで検査を通った訳がある原文は、その場の翻訳では訳さない
         # （その場の翻訳は足りない所を埋めるだけ。もう訳がある MOD を丸ごと訳し直さない）
         self.served_labels = list(served_labels)
-        self.blocked_until = 0.0
+
+    @property
+    def blocked_until(self):
+        """Claude を試さない間の終わり。"""
+        return self.state.get("claude_blocked_until")
+
+    @blocked_until.setter
+    def blocked_until(self, value):
+        self.state.set(claude_blocked_until=value)
+
+    @property
+    def sarashina_blocked_until(self):
+        return self.state.get("sarashina_blocked_until")
+
+    def sarashina_ok(self):
+        return self.use_sarashina and self.clock() >= self.sarashina_blocked_until
+
+    def paused(self, db):
+        """使うことにしているプロバイダーが、今はどれも使えない。"""
+        if not (self.use_claude or self.use_sarashina):
+            return False  # どちらも使わない設定（取り込みだけ）
+        return not self.sarashina_ok() and not self.claude_ok(db)
+
+    def _sarashina_down(self, ns, why):
+        self.state.set(sarashina_blocked_until=self.clock() + self.cooldown)
+        self.log(f"[worker] {ns}: Sarashina が使えない（{why}）。{int(self.cooldown)} 秒は試さない")
+        raise Paused(f"sarashina: {why}")
 
     def _others(self, label):
         return [m for m in dict.fromkeys([*self.served_labels, self.claude_label, self.sarashina_label]) if m != label]
@@ -94,8 +162,11 @@ class Spot:
         return spend_today(db, self.claude_label, self.claude_model) < self.daily_usd
 
     def translate_ns(self, db, ns):
-        """その名前空間の訳が要る原文を訳す。返すのは、使ったプロバイダーの名前のリスト。"""
+        """その名前空間の訳が要る原文を訳す。返すのは、使ったプロバイダーの名前のリスト。
+        どのプロバイダーも使えなくて訳が残る時は `Paused` を投げる。"""
         used = []
+        if self.paused(db):
+            raise Paused("no provider")
         if self.claude_ok(db):
             used.append("claude")
             try:
@@ -118,11 +189,22 @@ class Spot:
                          f"{int(self.cooldown)} 秒は Sarashina に回す")
         others = self._others(self.sarashina_label)
         if self.use_sarashina and pending(db, self.sarashina_label, ns=ns, done_labels=others):
+            if not self.sarashina_ok():
+                raise Paused("sarashina: waiting")
             used.append("sarashina")
-            for model, effort, max_entries, max_chars in SARASHINA_STAGES:
-                self.run(db, make_args(model=model, effort=effort, ns=ns, label=self.sarashina_label,
-                                       names_model=self.names_model, max_entries=max_entries, max_chars=max_chars,
-                                       done_labels=others))
+            before = db.execute("SELECT COALESCE(MAX(id), 0) FROM calls").fetchone()[0]
+            try:
+                for model, effort, max_entries, max_chars in SARASHINA_STAGES:
+                    self.run(db, make_args(model=model, effort=effort, ns=ns, label=self.sarashina_label,
+                                           names_model=self.names_model, max_entries=max_entries, max_chars=max_chars,
+                                           done_labels=others))
+            except llm.Fatal as ex:  # キーが無い・認証の失敗・要求が通らない
+                self._sarashina_down(ns, f"{type(ex).__name__}: {ex}"[:200])
+            # 呼び出しが 1 つ残らず「今は無理」（回数の制限・サーバーの不調・通信の失敗）で終わった時も、使えない扱いにする
+            calls, bad = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(error LIKE 'transient:%'), 0) FROM calls WHERE id > ?", (before,)).fetchone()
+            if calls and bad == calls:
+                self._sarashina_down(ns, f"{calls} 回の呼び出しが全部失敗した")
         return used
 
 
@@ -130,9 +212,25 @@ class Gate:
     """jar の取得が「今は取れない」になった後の待ち。待っている間は、もう取り込んである jar の依頼だけを処理する。
     待ちは続けて失敗するたびに倍にする（base 秒から cap 秒まで）。取れたら base に戻す。"""
 
-    def __init__(self, base=60.0, cap=3600.0, clock=time.monotonic):
-        self.base, self.cap, self.clock = base, cap, clock
-        self.wait, self.until = base, 0.0
+    def __init__(self, base=60.0, cap=3600.0, clock=None, state=None):
+        self.base, self.cap, self.clock = base, cap, _clock(clock, state)
+        self.state = state if state is not None else State()
+
+    @property
+    def wait(self):
+        return self.state.get("fetch_wait", self.base)
+
+    @wait.setter
+    def wait(self, value):
+        self.state.set(fetch_wait=value)
+
+    @property
+    def until(self):
+        return self.state.get("fetch_until")
+
+    @until.setter
+    def until(self, value):
+        self.state.set(fetch_until=value)
 
     def blocked(self):
         return self.clock() < self.until
@@ -146,7 +244,8 @@ class Gate:
         return used
 
     def opened(self):
-        self.wait = self.base
+        if self.wait != self.base:
+            self.wait = self.base
 
 
 def process_one(db, fetch, spot, labels, log=print, gate=None, max_tries=3):
@@ -155,6 +254,8 @@ def process_one(db, fetch, spot, labels, log=print, gate=None, max_tries=3):
     列の順は「最後に触った時刻」の古い順（後回しにした依頼は列の後ろに回る）。
     fetch の答えは `fetch.py` の 4 通り。「今は取れない」の時は依頼を列に戻して、gate があれば取得をしばらく止める。
     """
+    if spot.paused(db):  # 訳せるプロバイダーが無い間は、依頼に触らない
+        return False
     blocked = gate is not None and gate.blocked()
     row = db.execute(
         "SELECT r.id, r.jar_sha1, r.locale, r.tries FROM requests r WHERE r.state = 'queued'"
@@ -221,6 +322,10 @@ def process_one(db, fetch, spot, labels, log=print, gate=None, max_tries=3):
             log(f"[worker] {sha1[:12]} {ns}: " + ("・".join(used) if used else "訳すものなし"))
         left = bundle.pending_count(db, source["id"], labels, row["locale"])
         finish("done", f"left {left}")
+    except Paused as ex:  # 訳せるプロバイダーが無い。依頼は列に残して、この回はここまで
+        db.rollback()
+        finish("queued", f"later: {ex}"[:200])
+        return False
     except Exception as ex:  # 1 つの依頼の失敗で、ワーカーを止めない
         db.rollback()
         log(f"[worker] {sha1[:12]}: 失敗（{type(ex).__name__}: {ex}）")

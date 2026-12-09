@@ -371,7 +371,10 @@ def is_claude(model):
 
 
 def new_client():
-    import anthropic
+    try:
+        import anthropic
+    except ImportError:  # SDK が入っていない環境では、Claude を「今は使えない」として別のプロバイダーに回す
+        raise Unavailable("anthropic の SDK が入っていない")
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         raise Unavailable("Claude の API キーが無い（.env の ANTHROPIC_API_KEY）")
     return anthropic.Anthropic()

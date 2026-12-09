@@ -306,12 +306,16 @@ def cmd_work(db, args):
     from . import fetch, worker
     db.close()
     db = connect(args.db, shared=True)
+    if args.once and not db.execute("SELECT 1 FROM requests WHERE state IN ('queued', 'working') LIMIT 1").fetchone():
+        db.close()  # 依頼が無い。何も出さずに終わる（タイマーで繰り返し起動する時に、記録を埋めない）
+        return
     llm.load_env(os.path.join(ROOT, ".env"))
+    state = worker.State(args.state_file or os.path.join(args.fetch_dir, "worker-state.json"))
     spot = worker.Spot(
         cmd_translate, claude_model=args.claude_model, claude_effort=args.claude_effort, plain=args.plain,
         claude_label=args.claude_label, sarashina_label=args.sarashina_label, daily_usd=args.daily_usd,
         cooldown=args.cooldown, use_claude=not args.no_claude, use_sarashina=not args.no_sarashina,
-        served_labels=args.labels)
+        served_labels=args.labels, state=state)
     print(f"列を回す。その場の翻訳: "
           + ("Claude は使わない" if args.no_claude else
              f"{args.claude_model}（effort {args.claude_effort}、1 日 {args.daily_usd} ドルまで、"
@@ -327,7 +331,7 @@ def cmd_work(db, args):
           + ("だけ" if args.no_modrinth else
              f" → Modrinth（1 個 {args.max_jar_mb:g} MB まで、1 日 {args.fetch_daily_mb:g} MB まで）"), flush=True)
     try:
-        worker.run_forever(db, fetch.Chain(fetchers), spot, args.labels, once=args.once)
+        worker.run_forever(db, fetch.Chain(fetchers), spot, args.labels, once=args.once, gate=worker.Gate(state=state))
     except KeyboardInterrupt:
         pass
     finally:
@@ -428,6 +432,8 @@ def main():
     a.add_argument("--no-claude", action="store_true", help="Claude を使わない（Sarashina だけ）")
     a.add_argument("--no-sarashina", action="store_true", help="Sarashina を使わない（Claude だけ）")
     a.add_argument("--once", action="store_true", help="今できる依頼が無くなったら終わる")
+    a.add_argument("--state-file", default=None,
+                   help="待ち（プロバイダーが使えない・取得を止めている）を覚えておくファイル。付けなければ --fetch-dir の中")
     a.add_argument("--no-modrinth", action="store_true", help="Modrinth から jar を取らない（手元のフォルダーだけ）")
     a.add_argument("--fetch-dir", default=os.path.join(ROOT, "data", "fetch"),
                    help="取ってきた jar を一時的に置くフォルダー（取り込んだら消す）")

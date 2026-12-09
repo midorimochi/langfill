@@ -378,10 +378,18 @@ class WorkerFetchTest(FetchCase):
 
 
 class CommandTest(FetchCase):
+    def queue_ingested(self):
+        """もう取り込んである jar の依頼を 1 つ入れる（取りに行かないので、外には出ない）。"""
+        from mctl import ingest
+        ingest.ingest_jar(self.db, self.jar)
+        self.queue()
+        self.db.commit()
+
     def test_work_command_builds_the_fetchers(self):
-        # 列は空なので、外には出ない。`mctl work` の引数から取り方が組み立てられる所だけを見る
+        # `mctl work` の引数から取り方が組み立てられる所だけを見る
         import contextlib
         from mctl import __main__ as cli
+        self.queue_ingested()
         argv, out = sys.argv, io.StringIO()
         sys.argv = ["mctl", "--db", self.db_path, "work", "--once", "--no-claude", "--no-sarashina",
                     "--jars-dir", self.empty, "--fetch-dir", self.fetch_dir, "--max-jar-mb", "64"]
@@ -392,6 +400,36 @@ class CommandTest(FetchCase):
             sys.argv = argv
         self.assertIn("→ Modrinth（1 個 64 MB まで、1 日 4096 MB まで）", out.getvalue())
         self.assertTrue(os.path.isdir(self.fetch_dir))
+        self.assertEqual(self.rows()[0][0], "done")
+
+    def test_work_once_says_nothing_when_the_queue_is_empty(self):
+        # タイマーで繰り返し起動する時に、依頼が無い回は何も出さない（取り方も組み立てない）
+        import contextlib
+        from mctl import __main__ as cli
+        argv, out = sys.argv, io.StringIO()
+        sys.argv = ["mctl", "--db", self.db_path, "work", "--once", "--jars-dir", self.empty, "--fetch-dir", self.fetch_dir]
+        try:
+            with contextlib.redirect_stdout(out):
+                cli.main()
+        finally:
+            sys.argv = argv
+        self.assertEqual(out.getvalue(), "")
+        self.assertFalse(os.path.exists(os.path.join(self.fetch_dir, "worker-state.json")))
+
+    def test_fetch_pause_survives_a_restart(self):
+        # `--once` を繰り返し起動する時も、前の回に決めた待ちを守る（待ちはファイルに残す）
+        path = os.path.join(self.fetch_dir, "worker-state.json")
+        now = [1000.0]
+        gate = worker.Gate(base=60, clock=lambda: now[0], state=worker.State(path))
+        self.assertEqual(gate.block(), 60)
+        self.assertEqual(gate.block(), 120)
+        again = worker.Gate(base=60, clock=lambda: now[0], state=worker.State(path))
+        self.assertTrue(again.blocked())
+        self.assertEqual((again.until, again.wait), (1120.0, 240.0))
+        now[0] = 1121.0
+        self.assertFalse(again.blocked())
+        again.opened()
+        self.assertEqual(worker.Gate(base=60, state=worker.State(path)).wait, 60)
 
     def test_work_command_passes_a_real_user_agent(self):
         from unittest import mock
@@ -402,6 +440,7 @@ class CommandTest(FetchCase):
             seen.update(kw, folder=folder)
             return lambda sha1: None
 
+        self.queue_ingested()
         argv = sys.argv
         sys.argv = ["mctl", "--db", self.db_path, "work", "--once", "--no-claude", "--no-sarashina",
                     "--jars-dir", self.empty, "--fetch-dir", self.fetch_dir]
