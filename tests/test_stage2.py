@@ -97,6 +97,34 @@ class BundleTest(Stage2Case):
         second = bundle.build(self.db, sha2, labels, whole=whole)["entries"]["demo"]
         self.assertEqual((second["item.demo.cog"]["t"], second["item.demo.axle"]["t"]), ("鋼の歯車", "車軸"))
 
+    def test_own_japanese_of_a_newer_jar_does_not_hide_translations_of_the_older_jar(self):
+        """MOD 自身の日本語は、それを持っている jar の束にだけ効く。
+        新しいバージョンが日本語を持っていても、古いバージョンの束には訳を配り続ける。"""
+        labels = ["sara"]
+        ingest.ingest_jar(self.db, self.jar)
+        add_translation(self.db, "item.demo.gear", "鉄の歯車", "sara")
+        add_translation(self.db, "tooltip.demo.gear", "%s 回まわる", "sara")
+        first = bundle.build(self.db, self.sha1, labels)
+        self.assertEqual((first["total"], first["done"]), (3, 2))
+        # 新しいバージョン: 同じ英語のまま、歯車の名前だけ自分の日本語を持った
+        path = os.path.join(self.jars, "demo-2.jar")
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("assets/demo/lang/en_us.json", json.dumps(LANG))
+            zf.writestr("assets/demo/lang/ja_jp.json", json.dumps({"item.demo.gear": "アイアンギア"}))
+        import hashlib
+        sha2 = hashlib.sha1(open(path, "rb").read()).hexdigest()
+        ingest.ingest_jar(self.db, path)
+        # 古い jar の束は変わらない
+        self.assertEqual(bundle.build(self.db, self.sha1, labels), first)
+        # 新しい jar の束には、自分の日本語があるキーを入れない（数にも入れない）
+        second = bundle.build(self.db, sha2, labels)
+        self.assertEqual(sorted(second["entries"]["demo"]), ["tooltip.demo.gear"])
+        self.assertEqual((second["total"], second["done"]), (2, 1))
+        # jar を決めずに引く時（訳を引く呼び出し・残りの数え方）は、どれかの jar で要れば要る
+        ask = [{"ns": "demo", "key": "item.demo.gear", "h": source_hash("Iron Gear")}]
+        self.assertEqual([f["t"] for f in bundle.lookup(self.db, ask, labels)], ["鉄の歯車"])
+        self.assertEqual(sorted(r["key"] for r in pending(self.db, "sara", ns="demo")), ["gui.demo.unit"])
+
     def test_lookup_needs_the_same_source_hash(self):
         ingest.ingest_jar(self.db, self.jar)
         add_translation(self.db, "item.demo.gear", "鉄の歯車", "sara")

@@ -23,15 +23,15 @@ def served(db, models, locale="ja_jp", whole=()):
     return served_where(db, models, locale, whole, "s.kind = 'lang'", {})
 
 
-def served_where(db, models, locale, whole, where, params):
+def served_where(db, models, locale, whole, where, params, needs=NEEDS_SQL):
     """`served` と同じ選び方で、where（`strings s` への条件）に当たる原文だけを見る。
-    API の束（jar ごと）と、訳を引く呼び出しが使う。"""
+    API の束（jar ごと）と、訳を引く呼び出しが使う。needs は「訳が要る」の条件（束は、その jar で見る `store.needs_in`）。"""
     order = {m: i for i, m in enumerate(models)}
     units = {m: unfinished_units(db, m, locale) for m in whole}
     rows = db.execute(
         f"""SELECT s.id, s.ns, s.key, s.src_text, s.src_hash, t.text, t.model FROM strings s
             JOIN translations t ON t.string_id = s.id AND t.locale = :locale AND t.status = 'ok'
-            WHERE {where} AND {NEEDS_SQL} ORDER BY t.id""",
+            WHERE {where} AND {needs} ORDER BY t.id""",
         {**params, "locale": locale}).fetchall()
     homes, namespaces = {}, {}
     if any(r["model"] in units for r in rows):

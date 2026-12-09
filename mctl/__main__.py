@@ -285,7 +285,9 @@ def cmd_retranslate_import(db, args):
                                                 else "。次: retranslate-export をもう一度動かす"))
 
 
-SERVE_LABELS = ["claude-code", "claude-haiku-5-5", "tr→nano→mini", "sarashina3.2-mini-thinking", "nano→mini"]
+# 配る時のラベルの優先の順。pack-human は人が訳したリソースパック、pack-machine は機械が訳したリソースパック
+# （`tools/import_pack.py` で取り込む）。Rust の版（`server/src/main.rs`）と同じにする
+SERVE_LABELS = ["pack-human", "claude-code", "pack-machine", "claude-haiku-5-5", "tr→nano→mini", "sarashina3.2-mini-thinking", "nano→mini"]
 SERVE_WHOLE = ["claude-code"]
 
 

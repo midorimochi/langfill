@@ -6,7 +6,7 @@ import hashlib
 import json
 
 from . import export
-from .store import NEEDS_SQL
+from .store import needs_in
 
 FORMAT = 1
 
@@ -27,7 +27,7 @@ def counts(db, source_id, labels, locale):
                    SUM(EXISTS (SELECT 1 FROM translations t WHERE t.string_id = s.id AND t.locale = ?
                                AND t.status IN ('ok', 'same') AND t.model IN ({marks}))) AS done
             FROM strings s JOIN string_sources x ON x.string_id = s.id AND x.source_id = ?
-            WHERE s.kind = 'lang' AND {NEEDS_SQL.replace(':locale', '?')}""",
+            WHERE s.kind = 'lang' AND {needs_in('x.source_id').replace(':locale', '?')}""",
         (locale, *labels, source_id, locale)).fetchone()
     return row["total"], row["done"] or 0
 
@@ -50,7 +50,7 @@ def build(db, sha1, labels, locale="ja_jp", whole=()):
     best = export.served_where(
         db, labels, locale, whole,
         "s.kind = 'lang' AND s.id IN (SELECT string_id FROM string_sources WHERE source_id = :source)",
-        {"source": source["id"]})
+        {"source": source["id"]}, needs_in(":source"))
     entries = {}
     for (ns, key), r in sorted(best.items()):
         entries.setdefault(ns, {})[key] = {"h": r["src_hash"], "t": r["text"]}

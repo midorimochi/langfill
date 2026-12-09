@@ -11,10 +11,26 @@ use rusqlite::{named_params, params_from_iter, Connection, OpenFlags};
 
 use crate::{Fail, Reply};
 
-/// 訳が要る原文: 飛ばす印が無く、人の訳が無いか、人の訳が英語のまま（`store.NEEDS_SQL` と同じにする）
-const NEEDS_SQL: &str = "s.skip IS NULL AND NOT EXISTS (
+/// 訳が要る原文: 飛ばす印が無く、人の訳（MOD 自身の ja_jp）が無いか、人の訳が英語のまま（`store.NEEDS_SQL` と同じにする）。
+/// 人の訳は、その原文が入っている jar が持っている訳だけを見る。取り込み元を決めずに見る時は、
+/// その原文が入っている取り込み元のどれか 1 つで訳が要れば、訳が要る。取り込み元の無い原文は、同じキーの訳があれば訳不要
+const NEEDS_SQL: &str = "s.skip IS NULL AND CASE WHEN EXISTS (SELECT 1 FROM string_sources x0 WHERE x0.string_id = s.id)
+        THEN EXISTS (
+            SELECT 1 FROM string_sources x0 WHERE x0.string_id = s.id AND NOT EXISTS (
+                SELECT 1 FROM existing e
+                WHERE e.key = s.key AND e.locale = :locale AND e.source_id = x0.source_id AND e.text <> s.src_text))
+        ELSE NOT EXISTS (
+            SELECT 1 FROM existing e
+            WHERE e.key = s.key AND e.locale = :locale AND e.text <> s.src_text) END";
+
+/// その取り込み元（jar）で訳が要る原文の条件（`store.needs_in` と同じ）。source は取り込み元の id を表す SQL の式
+fn needs_in(source: &str) -> String {
+	format!(
+		"s.skip IS NULL AND NOT EXISTS (
         SELECT 1 FROM existing e
-        WHERE e.key = s.key AND e.locale = :locale AND e.text <> s.src_text)";
+        WHERE e.key = s.key AND e.locale = :locale AND e.source_id = {source} AND e.text <> s.src_text)"
+	)
+}
 
 pub struct Db {
 	pub conn: Connection,
@@ -136,17 +152,20 @@ impl Db {
 		if let Some(found) = self.unfinished.get(&key) {
 			return Ok(found.clone());
 		}
-		// まだ片付いていない原文（s）の条件
-		let open = format!(
-			"s.kind IN ('lang', 'quest') AND {NEEDS_SQL}
+		// まだ片付いていない原文（s）の条件。needs は「訳が要る」の条件
+		let open = |needs: &str| {
+			format!(
+				"s.kind IN ('lang', 'quest') AND {needs}
               AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                               AND t.model = :label AND t.status IN ('ok', 'same'))
               AND (SELECT COUNT(*) FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                    AND t.model = :label) < 2"
-		);
+			)
+		};
 		let mut namespaces = HashSet::new();
 		{
-			let mut stmt = self.conn.prepare_cached(&format!("SELECT DISTINCT s.ns FROM strings s\n            WHERE {open}"))?;
+			let mut stmt =
+				self.conn.prepare_cached(&format!("SELECT DISTINCT s.ns FROM strings s\n            WHERE {}", open(NEEDS_SQL)))?;
 			let rows = stmt.query_map(named_params! {":locale": locale, ":label": label}, |r| r.get::<_, String>(0))?;
 			for ns in rows {
 				namespaces.insert(ns?);
@@ -155,7 +174,8 @@ impl Db {
 		let mut units = HashSet::new();
 		{
 			let mut stmt = self.conn.prepare_cached(&format!(
-				"SELECT DISTINCT x.source_id, s.ns FROM strings s JOIN string_sources x ON x.string_id = s.id\n            WHERE {open}"
+				"SELECT DISTINCT x.source_id, s.ns FROM strings s JOIN string_sources x ON x.string_id = s.id\n            WHERE {}",
+				open(&needs_in("x.source_id"))
 			))?;
 			let rows =
 				stmt.query_map(named_params! {":locale": locale, ":label": label}, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
@@ -220,7 +240,8 @@ impl Db {
 			let mut stmt = self.conn.prepare_cached(&format!(
 				"{CANDIDATES}
             WHERE s.kind = 'lang' AND s.id IN (SELECT string_id FROM string_sources WHERE source_id = :source)
-              AND {NEEDS_SQL} ORDER BY t.id"
+              AND {} ORDER BY t.id",
+				needs_in(":source")
 			))?;
 			let rows = stmt.query_map(named_params! {":locale": locale, ":source": source}, Candidate::read)?;
 			rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -279,7 +300,7 @@ impl Db {
                                AND t.status IN ('ok', 'same') AND t.model IN ({marks}))) AS done
             FROM strings s JOIN string_sources x ON x.string_id = s.id AND x.source_id = ?
             WHERE s.kind = 'lang' AND {}",
-			NEEDS_SQL.replace(":locale", "?")
+			needs_in("x.source_id").replace(":locale", "?")
 		);
 		let mut values: Vec<rusqlite::types::Value> = vec![locale.to_string().into()];
 		values.extend(labels.iter().map(|l| rusqlite::types::Value::from(l.clone())));
@@ -412,5 +433,26 @@ mod tests {
 			pairs(&[("k1", "一"), ("k2", "二"), ("k3", "三"), ("k4", "四")])
 		);
 		assert_eq!(texts(db.served_of_strings(&labels, "ja_jp", &whole, &[5]).unwrap()), pairs(&[("k5", "五")]));
+	}
+
+	#[test]
+	fn own_japanese_counts_only_for_its_own_jar() {
+		let mut db = sample();
+		let labels = vec!["whole".to_string(), "base".to_string()];
+		let whole: Vec<String> = Vec::new();
+		// 新しい jar（2）だけが、k1 の日本語を自分で持っている
+		db.conn.execute_batch("INSERT INTO existing VALUES ('k1', 'ja_jp', 'いち', 2)").unwrap();
+		// 前の jar の束は変わらない
+		assert_eq!(texts(db.served_of_source(&labels, "ja_jp", &whole, 1).unwrap()), pairs(&[("k1", "一"), ("k2", "二")]));
+		assert_eq!(db.counts(1, &labels, "ja_jp").unwrap(), (2, 2));
+		// 新しい jar の束には k1 を入れない（数にも入れない）
+		assert_eq!(texts(db.served_of_source(&labels, "ja_jp", &whole, 2).unwrap()), pairs(&[("k2", "二"), ("k3", "三")]));
+		assert_eq!(db.counts(2, &labels, "ja_jp").unwrap(), (3, 2));
+		// jar を決めずに引く時は、どれかの jar で要れば要る
+		assert_eq!(texts(db.served_of_strings(&labels, "ja_jp", &whole, &[1]).unwrap()), pairs(&[("k1", "一")]));
+		// 両方の jar が持てば、訳不要
+		db.conn.execute_batch("INSERT INTO existing VALUES ('k1', 'ja_jp', 'いち', 1)").unwrap();
+		assert!(db.served_of_strings(&labels, "ja_jp", &whole, &[1]).unwrap().is_empty());
+		assert_eq!(db.counts(1, &labels, "ja_jp").unwrap(), (1, 1));
 	}
 }

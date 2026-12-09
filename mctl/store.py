@@ -82,11 +82,33 @@ def connect(path: str, shared: bool = False) -> sqlite3.Connection:
     return db
 
 
-# 訳が要る原文: 飛ばす印が無く、人の訳が無いか、人の訳が英語のまま
-NEEDS_SQL = """
+# 訳が要る原文: 飛ばす印が無く、人の訳（MOD 自身の ja_jp）が無いか、人の訳が英語のまま。
+# 人の訳は「その原文が入っている jar が持っている訳」だけを見る。同じ MOD の新しいバージョンが日本語を持っていても、
+# 古いバージョンの jar には無いので、古い jar の原文には訳が要る（キーだけで見ると、新しいバージョンを取り込んだ時に
+# 古いバージョンの訳が配られなくなる）。
+
+
+def needs_in(source):
+    """その取り込み元（jar）で訳が要る原文の条件。source は取り込み元の id を表す SQL の式（`x.source_id`・`:source`）。
+    束（jar ごと）と、「そろっていない単位」に使う。"""
+    return f"""
     s.skip IS NULL AND NOT EXISTS (
         SELECT 1 FROM existing e
-        WHERE e.key = s.key AND e.locale = :locale AND e.text <> s.src_text)
+        WHERE e.key = s.key AND e.locale = :locale AND e.source_id = {source} AND e.text <> s.src_text)
+"""
+
+
+# 取り込み元を決めずに見る時: その原文が入っている取り込み元のどれか 1 つで訳が要れば、訳が要る。
+# 取り込み元の無い原文（用語）は、どの jar の訳でも、同じキーの訳があれば訳不要
+NEEDS_SQL = """
+    s.skip IS NULL AND CASE WHEN EXISTS (SELECT 1 FROM string_sources x0 WHERE x0.string_id = s.id)
+        THEN EXISTS (
+            SELECT 1 FROM string_sources x0 WHERE x0.string_id = s.id AND NOT EXISTS (
+                SELECT 1 FROM existing e
+                WHERE e.key = s.key AND e.locale = :locale AND e.source_id = x0.source_id AND e.text <> s.src_text))
+        ELSE NOT EXISTS (
+            SELECT 1 FROM existing e
+            WHERE e.key = s.key AND e.locale = :locale AND e.text <> s.src_text) END
 """
 
 
@@ -137,12 +159,13 @@ def unfinished_units(db, label, locale="ja_jp"):
 
     取り込み元は jar か、クエストのパック。そろっていないの決め方は `unfinished_namespaces` と同じで、
     見る範囲だけが違う（名前空間の全体ではなく、その取り込み元に入っている分だけ）。
+    訳が要るかも、その取り込み元で見る（`needs_in`。その jar が自分の日本語を持っているキーは数えない）。
     同じ名前空間を持つ別の jar（MOD の別のバージョン・別のパックのクエスト）を取り込んでも、
     前にそろえた jar の訳はそのまま配れる。
     """
     rows = db.execute(
         f"""SELECT DISTINCT x.source_id, s.ns FROM strings s JOIN string_sources x ON x.string_id = s.id
-            WHERE s.kind IN ('lang', 'quest') AND {NEEDS_SQL}
+            WHERE s.kind IN ('lang', 'quest') AND {needs_in('x.source_id')}
               AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.string_id = s.id AND t.locale = :locale
                               AND t.model = :label AND t.status IN ('ok', 'same'))
               AND (SELECT COUNT(*) FROM translations t WHERE t.string_id = s.id AND t.locale = :locale

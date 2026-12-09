@@ -32,7 +32,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 
 /// 配る時のラベルの優先の順の既定（`mctl/__main__.py` の SERVE_LABELS と同じにする）
-const SERVE_LABELS: &[&str] = &["claude-code", "claude-haiku-5-5", "tr→nano→mini", "sarashina3.2-mini-thinking", "nano→mini"];
+const SERVE_LABELS: &[&str] = &["pack-human", "claude-code", "pack-machine", "claude-haiku-5-5", "tr→nano→mini", "sarashina3.2-mini-thinking", "nano→mini"];
 /// MOD 単位で切り替えるラベルの既定（SERVE_WHOLE と同じにする）
 const SERVE_WHOLE: &[&str] = &["claude-code"];
 /// 何も送ってこない接続を持ち続けない
