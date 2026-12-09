@@ -67,7 +67,9 @@ The jar is written to `mod/build/libs/`. Unit tests run with `gradlew test`.
 - The mod only does something when the game language is Japanese (`ja_jp`).
 - It sends the SHA-1 of each installed mod jar and the game language to the translation server. It does not send file names or paths.
 - When FTB Quests is installed, the mod also fills in quest titles and descriptions. For that it sends the quest keys (object ids) and a hash of each English quest text; the text itself is never sent. This is on by default and can be turned off with `quests = false`, in which case no quest data is sent. FTB Quests is not needed to build or run the mod.
-- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces` and `quests`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
+- The mod has an in-game screen (mod list → LangFill → Config, or a key binding that is unbound by default). It shows whether the server can be reached, how many translations are in use and the status of each mod, and it can turn LangFill, FTB Quests support, notifications and single mods on or off and check the server for updates.
+- On the first launch the mod shows a short notice before the title screen: what it does, what it sends and how to turn it off. The notice only informs; it does not change what is sent.
+- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces`, `quests` and `toasts`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
 - Bundles and quest translations are cached in the `langfill/` folder inside the game directory.
 
 ### API
