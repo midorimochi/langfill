@@ -141,6 +141,13 @@ public final class QuestHook {
 		}
 	}
 
+	/**
+	 * 画面で FTB Quests の切り替えを変えた時に呼ばれる。この版では何もしない: 切り替えは、次にクエストの表が届いた時
+	 * （ワールドに入り直した時）から効く。
+	 */
+	static void settingChanged() {
+	}
+
 	/** 訳が増えた後に、当て直して画面を作り直す。受け取った時と同じクエストのファイルがまだ生きている時だけ。 */
 	private static void reapply(Object manager) {
 		if (broken) {

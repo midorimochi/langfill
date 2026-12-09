@@ -91,6 +91,31 @@ public final class QuestHook {
 		}
 	}
 
+	/**
+	 * 画面で FTB Quests の切り替えを変えた時に呼ばれる。クエストがもう届いていれば（ワールドの中にいれば）、その場で効かせる。
+	 * FTB Quests は表示用の文を作って覚えているので、捨てさせないと前の文（訳か英語）が残る。
+	 */
+	static void settingChanged() {
+		if (broken) {
+			return;
+		}
+		try {
+			Object file = clientFile.get();
+			if (file == null || file != Ftb.clientFile()) {
+				return;
+			}
+			if (Config.quests()) {
+				if (english.isEmpty()) {  // 起動の時は設定がオフで、後から画面でオンにした
+					english = collect(file);
+				}
+				apply(true);
+			}
+			Ftb.REFRESH_GUI.invoke(file);  // オフにした時は、差し替えをやめた（lookup が設定を見る）文で作り直させる
+		} catch (Throwable t) {
+			fail(t);
+		}
+	}
+
 	private static void apply(boolean mayAsk) {
 		Map<String, Object> source = english;
 		LangFill.Session session = LangFill.questSession(Minecraft.getInstance().options.languageCode);

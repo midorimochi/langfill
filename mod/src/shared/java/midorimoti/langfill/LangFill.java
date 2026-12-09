@@ -309,6 +309,7 @@ public final class LangFill {
 		if (value && s != null) {
 			s.ensureQuests();
 		}
+		QuestHook.settingChanged();
 		changed();
 	}
 
