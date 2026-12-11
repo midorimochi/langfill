@@ -15,8 +15,8 @@ import net.minecraftforge.common.ForgeConfigSpec;
  * ゲームの中の画面（{@code gui.StatusScreen}）からも変えられる。ファイルを書き換えた時は、ゲームを起動し直すと効く。
  */
 final class Config {
-	/** 公開の翻訳サーバーはまだ無い。既定は、このPCの中で動かした開発用のサーバー。 */
-	static final String DEFAULT_SERVER = "http://127.0.0.1:8787";
+	/** 公開の翻訳サーバー。開発用のサーバーを使う時は、設定の serverUrl を http://127.0.0.1:8787 などに書き換える。 */
+	static final String DEFAULT_SERVER = "https://langfill.stratrixa.net";
 
 	/** 設定のファイルの名前 */
 	static final String FILE = "langfill-startup.toml";

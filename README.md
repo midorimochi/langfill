@@ -6,12 +6,12 @@ Many mods ship without a `ja_jp` language file, or with one that is missing keys
 
 ## Status
 
-In development. Nothing has been released yet.
+In development. A public translation server is running, but there is no packaged release of the mod yet.
 
 - This repository contains the **translation server** (Python, in `mctl/`; the part that serves translations also exists as a small Rust binary, in `server/`) and first versions of the **client mod**: NeoForge for Minecraft 1.21.1 (in `mod/`) and Forge for Minecraft 1.20.1 (in `mod-forge/`).
 - The NeoForge mod has been tried in a development client and in one real modpack (about 320 mods), both against a test server on the same machine. The Forge mod has so far only been tried in a development client, together with FTB Quests. There is no download yet.
 - FTB Quests support is experimental: it has been tried in a development client and in one real modpack, in single player and on one multiplayer server.
-- The server has only been run on a private network. There is no public instance.
+- A public instance of the server runs at `https://langfill.stratrixa.net`, and the mod uses it by default. For now it only serves translations it already has, prepared ahead of time for the mods of a few NeoForge 1.21.1 modpacks. The worker that translates on demand is switched off there: requests for other mod files are put in the queue, but nothing is translated automatically.
 
 ## How it works
 
@@ -83,7 +83,8 @@ The jars are written to `mod/build/libs/` and `mod-forge/build/libs/`. Unit test
 - FTB Quests for Minecraft 1.20.1 has no translation table: quest texts are written directly into the pack's quest files. There the mod swaps the text at the moment it is displayed and leaves the quest data itself untouched, so editing quests in game never writes a translation into the pack. It uses the same keys as on 1.21.1 (`quest.<id>.title` and so on). On the server, `mctl ingest --legacy-quests <quests folder>` reads such a pack. Rewards inside reward tables have no id in this format and are not translated.
 - The mod has an in-game screen (mod list → LangFill → Config, or a key binding that is unbound by default). It shows whether the server can be reached, how many translations are in use and the status of each mod, and it can turn LangFill, FTB Quests support, notifications and single mods on or off and check the server for updates.
 - On the first launch the mod shows a short notice before the title screen: what it does, what it sends and how to turn it off. The notice only informs; it does not change what is sent. If the game is not set to Japanese but the operating system is, the title screen instead shows the notice once in Japanese with a button that switches the game to Japanese; nothing is sent until the game language is Japanese.
-- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces`, `quests` and `toasts`. There is no public server yet, so `serverUrl` defaults to `http://127.0.0.1:8787` (a server running on the same machine). With an empty `serverUrl` the mod makes no network requests.
+- Settings are in `config/langfill-startup.toml`: `enabled`, `serverUrl`, `disabledNamespaces`, `quests` and `toasts`. `serverUrl` defaults to the public server, `https://langfill.stratrixa.net`; a settings file that already exists keeps the address written in it. To use a server of your own, set `serverUrl` to its address (for example `http://127.0.0.1:8787`). With an empty `serverUrl` the mod makes no network requests.
+- The public server is reached through Cloudflare. The server program itself keeps visitor addresses only in memory, for rate limiting, and does not write them to its log.
 - Bundles and quest translations are cached in the `langfill/` folder inside the game directory.
 
 ### API
